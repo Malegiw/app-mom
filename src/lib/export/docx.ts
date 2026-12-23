@@ -20,7 +20,7 @@ import {
 import { APP_CREDIT, APP_NAME, BRAND } from "../brand";
 import { formatClock } from "../format";
 import { dataUrlToBytes, fitBox } from "../images";
-import { metaRows, namedAttendees, subtitleLine, type ExportBundle, type ExportImage } from "./common";
+import { hasTimes, labeler, metaRows, namedAttendees, subtitleLine, withClock, type ExportBundle, type ExportImage } from "./common";
 
 const FONT = "Calibri";
 /** A4 with 2.2 cm margins leaves 9412 twips of text width. */
@@ -137,6 +137,8 @@ const spacer = () => new Paragraph({ spacing: { after: 120 }, children: [] });
 
 export function buildDocx(bundle: ExportBundle): Document {
   const { meeting, images, visual, drawings, organization } = bundle;
+  const lang = bundle.language ?? "id";
+  const L = labeler(lang);
   const minutes = meeting.minutes;
   const children: (Paragraph | Table)[] = [];
 
@@ -151,60 +153,71 @@ export function buildDocx(bundle: ExportBundle): Document {
     new Paragraph({
       spacing: { after: 240 },
       border: { bottom: { style: BorderStyle.SINGLE, size: 18, color: BRAND.orange, space: 8 } },
-      children: [new TextRun({ text: `Notulen rapat  |  ${subtitleLine(meeting)}`, color: BRAND.textSecondary, size: 22 })],
+      children: [new TextRun({ text: `${L("Notulen rapat", "Meeting minutes")}  |  ${subtitleLine(meeting, lang)}`, color: BRAND.textSecondary, size: 22 })],
     }),
-    table(columns(3, 7), null, metaRows(meeting), { labelColumn: true }),
+    table(columns(3, 7), null, metaRows(meeting, lang), { labelColumn: true }),
   );
 
   if (minutes) {
-    children.push(h1("Pembukaan"));
+    children.push(h1(L("Pembukaan", "Opening")));
     if (minutes.topic) {
       children.push(
         new Paragraph({
           spacing: { after: 140, line: 300 },
-          children: [new TextRun({ text: "Topik: ", bold: true, color: BRAND.ink }), new TextRun({ text: minutes.topic, color: BRAND.ink })],
+          children: [new TextRun({ text: L("Topik: ", "Topic: "), bold: true, color: BRAND.ink }), new TextRun({ text: minutes.topic, color: BRAND.ink })],
         }),
       );
     }
     if (minutes.opening) children.push(body(minutes.opening));
 
     if (minutes.objectives.length > 0) {
-      children.push(h1("Tujuan"));
+      children.push(h1(L("Tujuan", "Objectives")));
       minutes.objectives.forEach((item) => children.push(bullet(item)));
     }
 
     if (minutes.discussion.length > 0) {
-      children.push(h1("Isi pembahasan"));
+      children.push(h1(L("Isi pembahasan", "Discussion")));
       minutes.discussion.forEach((item, index) => {
-        children.push(h2(`${index + 1}. ${item.heading || "Pembahasan"}`));
-        if (item.summary) children.push(body(item.summary));
+        children.push(h2(withClock(`${index + 1}. ${item.heading || L("Pembahasan", "Discussion")}`, item.at)));
+        if (item.summary) item.summary.split(/\n{2,}/).forEach((part) => children.push(body(part.trim())));
         item.points.forEach((point) => children.push(bullet(point)));
       });
     }
 
     if (minutes.decisions.length > 0) {
-      children.push(h1("Keputusan"));
-      minutes.decisions.forEach((item) => children.push(numbered(item, "decisions")));
+      children.push(h1(L("Keputusan", "Decisions")));
+      minutes.decisions.forEach((item, index) => children.push(numbered(withClock(item, minutes.decisionTimes?.[index]), "decisions")));
     }
 
     if (minutes.actionItems.length > 0) {
-      children.push(h1("Tindak lanjut"));
+      children.push(h1(L("Tindak lanjut", "Follow-ups")));
       children.push(
         table(
           columns(1, 6, 3, 2.4),
-          ["No", "Tugas", "Penanggung jawab", "Tenggat"],
-          minutes.actionItems.map((item, index) => [String(index + 1), item.task, item.owner || "-", item.due || "-"]),
+          [L("No", "No."), L("Tugas", "Task"), L("Penanggung jawab", "Owner"), L("Tenggat", "Due")],
+          minutes.actionItems.map((item, index) => [String(index + 1), withClock(item.task, item.at), item.owner || "-", item.due || "-"]),
           { centerFirst: true },
         ),
       );
     }
 
+    if (minutes.openQuestions && minutes.openQuestions.length > 0) {
+      children.push(h1(L("Pertanyaan terbuka", "Open questions")));
+      minutes.openQuestions.forEach((item) => children.push(bullet(withClock(item.text, item.at))));
+    }
+
     if (minutes.summary) {
-      children.push(h1("Rangkuman"));
+      children.push(h1(L("Rangkuman", "Summary")));
       children.push(body(minutes.summary));
     }
+
+    if (hasTimes(meeting) && meeting.segments.length > 0) {
+      children.push(
+        body(L("Waktu di dalam kurung menunjuk ke bagian transkrip yang menjadi dasarnya.", "Times in brackets point to the part of the transcript each item rests on."), { color: BRAND.textSecondary }),
+      );
+    }
   } else {
-    children.push(spacer(), body("Notulen belum dibuat untuk rapat ini. Dokumen ini berisi detail rapat, daftar hadir, dan transkrip.", { italics: true, color: BRAND.textSecondary }));
+    children.push(spacer(), body(L("Notulen belum dibuat untuk rapat ini. Dokumen ini berisi detail rapat, daftar hadir, dan transkrip.", "Minutes have not been written for this meeting yet. This document holds the meeting details, attendance, and transcript."), { italics: true, color: BRAND.textSecondary }));
   }
 
   const figureCaption = (label: string, image: ExportImage) =>
@@ -218,29 +231,29 @@ export function buildDocx(bundle: ExportBundle): Document {
     });
 
   if (visual || drawings.length > 0) {
-    children.push(h1("Ringkasan visual"));
+    children.push(h1(L("Ringkasan visual", "Visual summary")));
     if (visual) children.push(picture(visual, 380), spacer());
-    drawings.forEach((image, index) => children.push(picture(image, 380), figureCaption(`Ilustrasi ${index + 1}`, image)));
+    drawings.forEach((image, index) => children.push(picture(image, 380), figureCaption(`${L("Ilustrasi", "Illustration")} ${index + 1}`, image)));
   }
 
   if (images.length > 0) {
-    children.push(h1("Dokumentasi"));
-    images.forEach((image, index) => children.push(picture(image, 400), figureCaption(`Gambar ${index + 1}`, image)));
+    children.push(h1(L("Dokumentasi", "Pictures")));
+    images.forEach((image, index) => children.push(picture(image, 400), figureCaption(`${L("Gambar", "Picture")} ${index + 1}`, image)));
   }
 
   const attendees = namedAttendees(meeting);
   if (attendees.length > 0) {
-    children.push(h1("Daftar hadir"));
+    children.push(h1(L("Daftar hadir", "Attendance")));
     children.push(
       table(
         columns(1, 4.2, 3.4, 3.2, 2),
-        ["No", "Nama", "Jabatan atau peran", "Instansi", "Kehadiran"],
+        [L("No", "No."), L("Nama", "Name"), L("Jabatan atau peran", "Role"), L("Instansi", "Organization"), L("Kehadiran", "Attendance")],
         attendees.map((attendee, index) => [
           String(index + 1),
           attendee.name,
           attendee.role || "-",
           attendee.org || "-",
-          attendee.present ? "Hadir" : "Tidak hadir",
+          attendee.present ? L("Hadir", "Present") : L("Tidak hadir", "Absent"),
         ]),
         { centerFirst: true },
       ),
@@ -248,7 +261,7 @@ export function buildDocx(bundle: ExportBundle): Document {
   }
 
   if (meeting.segments.length > 0) {
-    children.push(new Paragraph({ pageBreakBefore: true, heading: HeadingLevel.HEADING_1, children: [new TextRun("Lampiran: transkrip")] }));
+    children.push(new Paragraph({ pageBreakBefore: true, heading: HeadingLevel.HEADING_1, children: [new TextRun(L("Lampiran: transkrip", "Appendix: transcript"))] }));
     for (const segment of meeting.segments) {
       const lead: TextRun[] = [];
       if (segment.start !== null) lead.push(new TextRun({ text: `[${formatClock(segment.start)}]  `, color: BRAND.textMuted, size: 20 }));
@@ -277,8 +290,8 @@ export function buildDocx(bundle: ExportBundle): Document {
 
   return new Document({
     creator: APP_NAME,
-    title: `Notulen rapat: ${meeting.title}`,
-    description: `Notulen rapat yang dibuat dengan ${APP_CREDIT}`,
+    title: `${L("Notulen rapat", "Meeting minutes")}: ${meeting.title}`,
+    description: `${L("Notulen rapat yang dibuat dengan", "Meeting minutes made with")} ${APP_CREDIT}`,
     styles: {
       default: { document: { run: { font: FONT, size: 22, color: BRAND.ink } } },
       paragraphStyles: [
@@ -328,9 +341,9 @@ export function buildDocx(bundle: ExportBundle): Document {
               new Paragraph({
                 alignment: AlignmentType.RIGHT,
                 children: [
-                  new TextRun({ text: `${APP_CREDIT}   |   Notulen rapat: ${meeting.title}   |   Halaman `, color: BRAND.textMuted, size: 18 }),
+                  new TextRun({ text: `${APP_CREDIT}   |   ${L("Notulen rapat", "Meeting minutes")}: ${meeting.title}   |   ${L("Halaman", "Page")} `, color: BRAND.textMuted, size: 18 }),
                   new TextRun({ children: [PageNumber.CURRENT], color: BRAND.textMuted, size: 18 }),
-                  new TextRun({ text: " dari ", color: BRAND.textMuted, size: 18 }),
+                  new TextRun({ text: L(" dari ", " of "), color: BRAND.textMuted, size: 18 }),
                   new TextRun({ children: [PageNumber.TOTAL_PAGES], color: BRAND.textMuted, size: 18 }),
                 ],
               }),

@@ -3,6 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { Trash2 } from "lucide-react";
 import { FileDropzone, type FileDropzoneUpload } from "@/components/arc/file-dropzone/file-dropzone";
 import { addAsset, deleteAsset, listAssets, updateAsset } from "@/lib/db";
+import { t } from "@/lib/i18n";
 import { normalizeImage } from "@/lib/images";
 import type { Asset, Meeting } from "@/lib/types";
 
@@ -17,7 +18,7 @@ export function ImagesTab({ meeting }: { meeting: Meeting }) {
   useEffect(() => () => window.clearTimeout(resetTimer.current), []);
 
   const upload: FileDropzoneUpload = async (item, { onProgress }) => {
-    if (!item.file) throw new Error("Berkas tidak terbaca.");
+    if (!item.file) throw new Error(t("Berkas tidak terbaca.", "The file could not be read."));
     pending.current += 1;
     window.clearTimeout(resetTimer.current);
     try {
@@ -47,9 +48,9 @@ export function ImagesTab({ meeting }: { meeting: Meeting }) {
         key={batch}
         accept="image/*"
         maxFiles={12}
-        label="Tambah gambar"
-        description="Foto papan tulis, slide, atau tangkapan layar"
-        note="Di ponsel dan tablet, Anda bisa langsung memotret"
+        label={t("Tambah gambar", "Add pictures")}
+        description={t("Foto papan tulis, slide, atau tangkapan layar", "Whiteboard photos, slides, or screenshots")}
+        note={t("Di ponsel dan tablet, Anda bisa langsung memotret", "On phones and tablets you can take a photo right away")}
         onUpload={upload}
       />
 
@@ -57,9 +58,9 @@ export function ImagesTab({ meeting }: { meeting: Meeting }) {
         <section className="stack" aria-labelledby="galeri">
           <div>
             <h2 id="galeri" className="sectionTitle">
-              Gambar rapat
+              {t("Gambar rapat", "Meeting pictures")}
             </h2>
-            <p className="muted small">Keterangan ikut tampil di notulen dan ekspor. Yang kosong diisi otomatis saat notulen dibuat.</p>
+            <p className="muted small">{t("Keterangan ikut tampil di notulen dan ekspor. Yang kosong diisi otomatis saat notulen dibuat.", "Captions appear in the minutes and the exports. Empty ones are filled in when the minutes are written.")}</p>
           </div>
           <div className="gallery">
             {images.map((image, index) => (
@@ -96,8 +97,8 @@ function EditableFigure({ image, index }: { image: Asset; index: number }) {
           className="bareTextarea"
           style={{ minHeight: 64 }}
           rows={2}
-          aria-label={`Keterangan gambar ${index + 1}`}
-          placeholder="Keterangan gambar"
+          aria-label={t(`Keterangan gambar ${index + 1}`, `Caption of picture ${index + 1}`)}
+          placeholder={t("Keterangan gambar", "Caption")}
           value={caption}
           onChange={(event) => setCaption(event.target.value)}
           onFocus={() => {
@@ -108,7 +109,7 @@ function EditableFigure({ image, index }: { image: Asset; index: number }) {
             if (caption.trim() !== image.caption) void updateAsset(image.id, { caption: caption.trim() });
           }}
         />
-        <button type="button" className="iconButton danger" onClick={() => void deleteAsset(image.id)} aria-label={`Hapus gambar ${index + 1}`}>
+        <button type="button" className="iconButton danger" onClick={() => void deleteAsset(image.id)} aria-label={t(`Hapus gambar ${index + 1}`, `Delete picture ${index + 1}`)}>
           <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>

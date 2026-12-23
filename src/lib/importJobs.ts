@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from "react";
+import { holdPage } from "./activity";
 import { extractAudio, isVideoFile } from "./audioExtract";
-import { addAsset, appendSegments, replaceSourceSegments } from "./db";
+import { addAsset, appendSegments, db, replaceSourceSegments } from "./db";
 import { engineTranscribe, getEngine } from "./engine";
 import { getSettings } from "./settings";
 import { transcribeAudio } from "./stt";
 import { docxToText, fromTimedText, lastTimestamp, parseTranscript } from "./transcript";
-import { uid, type Lang } from "./types";
+import { uid, type Asset, type Lang, type Segment } from "./types";
+import { t } from "./i18n";
 
 /**
  * Imports live here, outside any screen, so changing tabs or opening another page never stops one.
@@ -69,19 +71,43 @@ export function startImport(meetingId: string, file: File, options: ImportOption
   const id = uid();
   const controller = new AbortController();
   controllers.set(id, controller);
-  emit([...jobs, { id, meetingId, name: file.name, size: file.size, status: "working", step: "Menyiapkan berkas", percent: 2 }]);
+  const release = holdPage();
+  emit([...jobs, { id, meetingId, name: file.name, size: file.size, status: "working", step: t("Menyiapkan berkas", "Preparing the file"), percent: 2 }]);
   void run(id, meetingId, file, options, controller.signal)
-    .then(() => emit(jobs.map((job) => (job.id === id && job.status === "working" ? { ...job, status: "done", step: "Selesai", percent: 100 } : job))))
+    .then(() => emit(jobs.map((job) => (job.id === id && job.status === "working" ? { ...job, status: "done", step: t("Selesai", "Done"), percent: 100 } : job))))
     .catch((error: unknown) => {
       const cancelled = controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError");
       emit(
         jobs.map((job) =>
-          job.id === id ? { ...job, status: cancelled ? "cancelled" : "failed", step: cancelled ? "Dibatalkan" : "Gagal", error: cancelled ? undefined : error instanceof Error ? error.message : "Impor gagal." } : job,
+          job.id === id ? { ...job, status: cancelled ? "cancelled" : "failed", step: cancelled ? t("Dibatalkan", "Cancelled") : t("Gagal", "Failed"), error: cancelled ? undefined : error instanceof Error ? error.message : t("Impor gagal.", "The import failed.") } : job,
         ),
       );
     })
-    .finally(() => controllers.delete(id));
+    .finally(() => {
+      controllers.delete(id);
+      release();
+    });
   return id;
+}
+
+/**
+ * Where an import begins on the meeting's clock. The first one starts at zero; later ones continue
+ * after what is already there, so every time in the transcript points to one moment only.
+ */
+async function startOf(meetingId: string): Promise<number> {
+  const meeting = await db.meetings.get(meetingId);
+  if (!meeting) return 0;
+  const timed = meeting.segments.some((segment) => segment.start !== null);
+  const recorded = await db.assets.where("meetingId").equals(meetingId).filter((asset) => asset.kind === "audio").count();
+  return timed || recorded > 0 ? Math.max(meeting.durationSec, lastTimestamp(meeting.segments)) : 0;
+}
+
+const shift = (segments: Segment[], by: number): Segment[] => (by === 0 ? segments : segments.map((segment) => (segment.start === null ? segment : { ...segment, start: segment.start + by })));
+
+/** Adds a ready-made transcript after whatever the meeting already holds. */
+export async function addTranscript(meetingId: string, segments: Segment[]): Promise<void> {
+  const shifted = shift(segments, await startOf(meetingId));
+  await appendSegments(meetingId, shifted, lastTimestamp(shifted));
 }
 
 async function run(id: string, meetingId: string, file: File, options: ImportOptions, signal: AbortSignal): Promise<void> {
@@ -89,20 +115,20 @@ async function run(id: string, meetingId: string, file: File, options: ImportOpt
 
   if (/\.(vtt|srt|txt|md)$/.test(name) || file.type.startsWith("text/")) {
     const segments = parseTranscript(await file.text());
-    if (segments.length === 0) throw new Error("Berkas ini tidak berisi teks yang bisa dibaca.");
-    await appendSegments(meetingId, segments, lastTimestamp(segments));
+    if (segments.length === 0) throw new Error(t("Berkas ini tidak berisi teks yang bisa dibaca.", "This file holds no readable text."));
+    await addTranscript(meetingId, segments);
     return;
   }
 
   if (name.endsWith(".docx")) {
     const segments = parseTranscript(await docxToText(await file.arrayBuffer()), { nameOnOwnLine: true });
-    if (segments.length === 0) throw new Error("Dokumen ini tidak berisi teks yang bisa dibaca.");
-    await appendSegments(meetingId, segments, lastTimestamp(segments));
+    if (segments.length === 0) throw new Error(t("Dokumen ini tidak berisi teks yang bisa dibaca.", "This document holds no readable text."));
+    await addTranscript(meetingId, segments);
     return;
   }
 
   const isMedia = file.type.startsWith("audio/") || file.type.startsWith("video/") || /\.(mp3|m4a|wav|mp4|m4v|webm|ogg|mov|mkv|aac|flac)$/.test(name);
-  if (!isMedia) throw new Error("Jenis berkas ini belum didukung.");
+  if (!isMedia) throw new Error(t("Jenis berkas ini belum didukung.", "This type of file is not supported yet."));
 
   // Step 1: a video becomes its sound alone, which is a small fraction of the size.
   let source: Blob = file;
@@ -110,7 +136,7 @@ async function run(id: string, meetingId: string, file: File, options: ImportOpt
   let sourceMime = file.type || "audio/mpeg";
   let keptBytes: number | undefined;
   if (options.audioOnly && isVideoFile(file)) {
-    patch(id, { step: "Mengambil audio dari video", percent: 3 });
+    patch(id, { step: t("Mengambil audio dari video", "Taking the audio out of the video"), percent: 3 });
     const extracted = await extractAudio(file, { signal, onProgress: (fraction) => patch(id, { percent: 3 + Math.round(fraction * 22) }) });
     if (extracted) {
       source = extracted.blob;
@@ -119,35 +145,46 @@ async function run(id: string, meetingId: string, file: File, options: ImportOpt
       keptBytes = extracted.blob.size;
       patch(id, { keptBytes });
     } else {
-      patch(id, { step: "Browser ini tidak bisa memisahkan audio, memakai berkas aslinya" });
+      patch(id, { step: t("Browser ini tidak bisa memisahkan audio, memakai berkas aslinya", "This browser cannot separate the audio, using the original file") });
     }
   }
-  if (signal.aborted) throw new DOMException("Dibatalkan", "AbortError");
+  if (signal.aborted) throw new DOMException(t("Dibatalkan", "Cancelled"), "AbortError");
+
+  const base = await startOf(meetingId);
+  const keep = (): Promise<Asset> => addAsset({ meetingId, kind: "audio", name: sourceName, mime: sourceMime, blob: source, caption: "", width: 0, height: 0, offsetSec: base });
 
   // Step 2: speech to text.
-  let segments;
-  let durationSec;
-  const current = getEngine();
-  if (current.state === "ready" && current.whisper) {
-    patch(id, { step: "Mengirim ke mesin", percent: 26 });
-    const result = await engineTranscribe(source, {
-      language: options.language,
-      signal,
-      onProgress: (progress) => patch(id, progress.stage === "transcribe" ? { step: "Mengubah suara menjadi teks", percent: 30 + Math.round(progress.percent * 0.65) } : { step: "Menyiapkan audio di mesin", percent: 28 }),
-    });
-    segments = fromTimedText(result.segments);
-    durationSec = result.durationSec;
-  } else {
-    const apiKey = getSettings().elevenLabsKey;
-    if (!apiKey) throw new Error("Nyalakan mesin Notula di komputer untuk mentranskripsikan audio, atau isi kunci ElevenLabs di Pengaturan.");
-    patch(id, { step: "Mengubah suara menjadi teks", percent: 30 });
-    const result = await transcribeAudio(source, { apiKey, language: options.language, fileName: sourceName, signal });
-    segments = result.segments;
-    durationSec = result.durationSec;
+  let segments: Segment[];
+  let durationSec: number;
+  try {
+    const current = getEngine();
+    if (current.state === "ready" && current.whisper) {
+      patch(id, { step: t("Mengirim ke mesin", "Sending to the engine"), percent: 26 });
+      const result = await engineTranscribe(source, {
+        language: options.language,
+        signal,
+        onProgress: (progress) => patch(id, progress.stage === "transcribe" ? { step: t("Mengubah suara menjadi teks", "Turning speech into text"), percent: 30 + Math.round(progress.percent * 0.65) } : { step: t("Menyiapkan audio di mesin", "Preparing the audio on the engine"), percent: 28 }),
+      });
+      segments = fromTimedText(result.segments, base);
+      durationSec = result.durationSec;
+    } else {
+      const apiKey = getSettings().elevenLabsKey;
+      if (!apiKey) throw new Error(t("Mesin Notula belum terhubung, jadi suaranya belum bisa diubah menjadi teks.", "The Notula engine is not connected, so the sound cannot be turned into text yet."));
+      patch(id, { step: t("Mengubah suara menjadi teks", "Turning speech into text"), percent: 30 });
+      const result = await transcribeAudio(source, { apiKey, language: options.language, fileName: sourceName, signal });
+      segments = shift(result.segments, base);
+      durationSec = result.durationSec;
+    }
+  } catch (cause) {
+    if (signal.aborted) throw cause;
+    // The sound is worth keeping even when it cannot be read yet: it can be transcribed later with one tap.
+    await keep();
+    const reason = cause instanceof Error ? cause.message : t("Transkripsi gagal.", "Transcription failed.");
+    throw new Error(`${reason} ${t("Audionya sudah disimpan di rapat ini dan bisa ditranskripsikan nanti.", "The audio is saved in this meeting and can be transcribed later.")}`);
   }
-  if (segments.length === 0) throw new Error("Tidak ada ucapan yang terdeteksi di berkas ini.");
+  if (segments.length === 0) throw new Error(t("Tidak ada ucapan yang terdeteksi di berkas ini.", "No speech was found in this file."));
 
-  patch(id, { step: "Menyimpan", percent: 97 });
-  const asset = await addAsset({ meetingId, kind: "audio", name: sourceName, mime: sourceMime, blob: source, caption: "", width: 0, height: 0, offsetSec: 0 });
-  await replaceSourceSegments(meetingId, asset.id, segments, durationSec);
+  patch(id, { step: t("Menyimpan", "Saving"), percent: 97 });
+  const asset = await keep();
+  await replaceSourceSegments(meetingId, asset.id, segments, base + durationSec);
 }

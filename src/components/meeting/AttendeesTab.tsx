@@ -4,6 +4,7 @@ import { Button } from "@/components/arc/button/button";
 import { EmptyState } from "@/components/arc/empty-state/empty-state";
 import { Switch } from "@/components/arc/switch/switch";
 import { updateMeeting } from "@/lib/db";
+import { t } from "@/lib/i18n";
 import { uniqueSpeakers } from "@/lib/transcript";
 import { uid, type Attendee, type Meeting } from "@/lib/types";
 
@@ -54,17 +55,17 @@ export function AttendeesTab({ meeting }: { meeting: Meeting }) {
   if (rows.length === 0) {
     return (
       <EmptyState
-        title="Daftar hadir masih kosong"
-        description="Tambahkan peserta satu per satu, atau ambil nama pembicara dari transkrip. Daftar ini masuk ke notulen dan semua ekspor."
+        title={t("Daftar hadir masih kosong", "Nobody is listed yet")}
+        description={t("Tambahkan peserta satu per satu, atau ambil nama pembicara dari transkrip. Daftar ini masuk ke notulen dan semua ekspor.", "Add people one by one, or take the speakers' names from the transcript. The list goes into the minutes and every export.")}
         action={
-          <div className="row">
-            <Button className="tone-blue" onClick={add}>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <Button className="tone-accent" onClick={add}>
               <Plus size={18} strokeWidth={1.75} aria-hidden="true" />
-              Tambah peserta
+              {t("Tambah peserta", "Add a person")}
             </Button>
             {missingSpeakers.length > 0 ? (
               <Button variant="secondary" onClick={addSpeakers}>
-                Ambil {missingSpeakers.length} nama dari transkrip
+                {t(`Ambil ${missingSpeakers.length} nama dari transkrip`, `Take ${missingSpeakers.length} from the transcript`)}
               </Button>
             ) : null}
           </div>
@@ -78,44 +79,44 @@ export function AttendeesTab({ meeting }: { meeting: Meeting }) {
       <div className="sectionHead">
         <div>
           <h2 id="daftar-hadir" className="sectionTitle">
-            Daftar hadir
+            {t("Daftar hadir", "Attendance")}
           </h2>
-          <p className="muted small">
-            {present} dari {named} orang hadir
+          <p className="muted small nums">
+            {t(`${present} dari ${named} orang hadir`, `${present} of ${named} present`)}
           </p>
         </div>
         <div className="row">
           {missingSpeakers.length > 0 ? (
             <Button variant="secondary" size="sm" onClick={addSpeakers}>
               <UserPlus size={16} strokeWidth={1.75} aria-hidden="true" />
-              Ambil {missingSpeakers.length} nama dari transkrip
+              {t(`Ambil ${missingSpeakers.length} nama dari transkrip`, `Take ${missingSpeakers.length} from the transcript`)}
             </Button>
           ) : null}
           <Button variant="secondary" size="sm" onClick={add}>
             <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
-            Tambah peserta
+            {t("Tambah peserta", "Add a person")}
           </Button>
         </div>
       </div>
 
       <div className="group">
         <div className="attendeeRow attendeeHead" aria-hidden="true">
-          <span>Nama</span>
-          <span>Jabatan atau peran</span>
-          <span>Instansi</span>
-          <span style={{ minWidth: 112 }}>Kehadiran</span>
+          <span>{t("Nama", "Name")}</span>
+          <span>{t("Jabatan atau peran", "Position or role")}</span>
+          <span>{t("Instansi", "Organization")}</span>
+          <span style={{ minWidth: 128 }}>{t("Kehadiran", "Attendance")}</span>
           <span style={{ width: "var(--control-height-md)" }} />
         </div>
         {rows.map((row, index) => (
           <div key={row.id} className="attendeeRow">
-            <input className="bareInput wide" aria-label={`Nama peserta ${index + 1}`} placeholder="Nama" value={row.name} onChange={(event) => patch(row.id, { name: event.target.value })} onBlur={flush} />
-            <input className="bareInput wide" aria-label={`Jabatan peserta ${index + 1}`} placeholder="Jabatan atau peran" value={row.role} onChange={(event) => patch(row.id, { role: event.target.value })} onBlur={flush} />
-            <input className="bareInput wide" aria-label={`Instansi peserta ${index + 1}`} placeholder="Instansi" value={row.org} onChange={(event) => patch(row.id, { org: event.target.value })} onBlur={flush} />
+            <input className="bareInput wide" aria-label={t(`Nama peserta ${index + 1}`, `Name of person ${index + 1}`)} placeholder={t("Nama", "Name")} value={row.name} onChange={(event) => patch(row.id, { name: event.target.value })} onBlur={flush} />
+            <input className="bareInput wide" aria-label={t(`Jabatan peserta ${index + 1}`, `Role of person ${index + 1}`)} placeholder={t("Jabatan atau peran", "Position or role")} value={row.role} onChange={(event) => patch(row.id, { role: event.target.value })} onBlur={flush} />
+            <input className="bareInput wide" aria-label={t(`Instansi peserta ${index + 1}`, `Organization of person ${index + 1}`)} placeholder={t("Instansi", "Organization")} value={row.org} onChange={(event) => patch(row.id, { org: event.target.value })} onBlur={flush} />
             <label className="presence">
-              <Switch checked={row.present} onCheckedChange={(checked) => patch(row.id, { present: checked })} aria-label={`Kehadiran ${row.name || `peserta ${index + 1}`}`} />
-              {row.present ? "Hadir" : "Tidak hadir"}
+              <Switch checked={row.present} onCheckedChange={(checked) => patch(row.id, { present: checked })} aria-label={t(`Kehadiran ${row.name || `peserta ${index + 1}`}`, `Attendance of ${row.name || `person ${index + 1}`}`)} />
+              {row.present ? t("Hadir", "Present") : t("Tidak hadir", "Absent")}
             </label>
-            <button type="button" className="iconButton danger" onClick={() => change(rows.filter((item) => item.id !== row.id))} aria-label={`Hapus ${row.name || `peserta ${index + 1}`}`}>
+            <button type="button" className="iconButton danger" onClick={() => change(rows.filter((item) => item.id !== row.id))} aria-label={t(`Hapus ${row.name || `peserta ${index + 1}`}`, `Remove ${row.name || `person ${index + 1}`}`)}>
               <Trash2 size={18} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </div>

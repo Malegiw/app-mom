@@ -1,4 +1,5 @@
 import type { Lang } from "./types";
+import { t } from "./i18n";
 
 /**
  * Live captions through the browser's built-in speech recognition (Chrome, Edge, Safari).
@@ -49,13 +50,13 @@ export interface LiveTranscriberHandlers {
   onError: (message: string) => void;
 }
 
-const ERROR_TEXT: Record<string, string> = {
-  "not-allowed": "Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser, lalu coba lagi.",
-  "service-not-allowed": "Browser ini memblokir layanan transkripsi langsung. Coba Chrome, Edge, atau Safari.",
-  "audio-capture": "Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain.",
-  network: "Transkripsi langsung butuh koneksi internet. Rekaman audio tetap berjalan.",
-  "language-not-supported": "Bahasa ini belum didukung transkripsi langsung di browser ini.",
-};
+const errorText = (): Record<string, string> => ({
+  "not-allowed": t("Izin mikrofon ditolak. Izinkan mikrofon untuk situs ini di pengaturan browser, lalu coba lagi.", "The microphone was refused. Allow it for this site in the browser settings, then try again."),
+  "service-not-allowed": t("Browser ini memblokir layanan transkripsi langsung. Coba Chrome, Edge, atau Safari.", "This browser blocks live transcription. Try Chrome, Edge, or Safari."),
+  "audio-capture": t("Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain.", "The microphone was not found, or another app is using it."),
+  network: t("Transkripsi langsung butuh koneksi internet. Rekaman audio tetap berjalan.", "Live transcription needs an internet connection. The audio is still being recorded."),
+  "language-not-supported": t("Bahasa ini belum didukung transkripsi langsung di browser ini.", "This browser cannot transcribe this language live."),
+});
 
 export class LiveTranscriber {
   private recognition: Recognition | null = null;
@@ -97,7 +98,7 @@ export class LiveTranscriber {
     recognition.onerror = (event) => {
       // "no-speech" and "aborted" are part of normal operation: the engine simply restarts.
       if (event.error === "no-speech" || event.error === "aborted") return;
-      this.handlers.onError(ERROR_TEXT[event.error] ?? `Transkripsi langsung berhenti (${event.error}).`);
+      this.handlers.onError(errorText()[event.error] ?? t(`Transkripsi langsung berhenti (${event.error}).`, `Live transcription stopped (${event.error}).`));
       if (event.error === "not-allowed" || event.error === "service-not-allowed" || event.error === "audio-capture") {
         this.active = false;
       }

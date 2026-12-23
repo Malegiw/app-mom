@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
+import { t } from "@/lib/i18n";
 
 /**
  * Agent progress indicator, adapted from beUI "Agent Loading States" (beui.dev/components/agents/loading-states):
@@ -12,7 +13,7 @@ const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const;
 function formatElapsed(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = Math.floor(totalSeconds % 60);
-  return minutes > 0 ? `${minutes} mnt ${seconds} dtk` : `${seconds} dtk`;
+  return minutes > 0 ? `${minutes} ${t("mnt", "min")} ${seconds} ${t("dtk", "sec")}` : `${seconds} ${t("dtk", "sec")}`;
 }
 
 export function AgentProgress({ label, running = true, className }: { label: string; running?: boolean; className?: string }) {
@@ -27,8 +28,8 @@ export function AgentProgress({ label, running = true, className }: { label: str
   }, [running]);
 
   return (
-    <span role="status" aria-label={`${label}, sedang berjalan`} className={className} style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
-      <span aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3, width: 28, height: 28, color: "var(--brand-orange, #fe5000)" }}>
+    <span role="status" aria-label={`${label}, ${t("sedang berjalan", "in progress")}`} className={className} style={{ display: "inline-flex", alignItems: "center", gap: 12 }}>
+      <span aria-hidden="true" style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3, width: 28, height: 28, color: "var(--voice)" }}>
         {DELAYS.map((delay, index) => (
           <motion.span
             key={index}

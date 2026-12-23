@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode 
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./skeleton.module.css";
+import { t } from "@/lib/i18n";
 
 export interface SkeletonProps {
   label?: string;
@@ -49,7 +50,7 @@ function HeightFrame({ className, busy, reduce, children }: { className?: string
   </motion.div>;
 }
 
-export function Skeleton({ label = "Memuat", lines = 3, avatar = false, className, children, loading = true }: SkeletonProps) {
+export function Skeleton({ label = t("Memuat", "Loading"), lines = 3, avatar = false, className, children, loading = true }: SkeletonProps) {
   const reduce = useReducedMotion();
   const count = Math.min(Math.max(Math.floor(lines), 1), 6);
   // Each block pulses a beat after the one above it, so the wait reads as one calm wave.

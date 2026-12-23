@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { holdPage } from "@/lib/activity";
 import { addAsset, addMark, appendLiveSegments, appendLiveText, db, replaceSourceSegments } from "@/lib/db";
 import { engineTranscribe } from "@/lib/engine";
 import { nowHHMM, todayISO } from "@/lib/format";
+import { t } from "@/lib/i18n";
 import { LiveChunker, type AudioChunk } from "@/lib/liveAudio";
 import { isNative, nativeStatus, parseMeta, startNativeRecording, type RecordingMeta } from "@/lib/native";
 import { describeCaptureError, extensionForMime, startRecording, type AudioSource, type RecordingSession } from "@/lib/recorder";
+import { runningMeeting } from "@/lib/recovery";
+import { guardRecording, type Safeguard } from "@/lib/safeguard";
 import { getSettings } from "@/lib/settings";
 import { LiveTranscriber, speechSupported } from "@/lib/speech";
 import { fromTimedText } from "@/lib/transcript";
@@ -80,13 +84,29 @@ interface ActiveRecording {
   resumedAt: number;
   running: boolean;
   wakeLock: WakeLockSentinel | null;
-  /** When the page was last hidden, or 0. Hidden pages may lose the microphone. */
+  /** When the page was last hidden, or 0, and how much sound had been recorded by then. */
   hiddenAt: number;
+  hiddenSeconds: number;
+  /** Since when nothing but digital silence has come in, or 0. */
+  silentSince: number;
+  /** The sound comes from a shared screen only, where silence is normal. */
+  sharedOnly: boolean;
+  guard: Safeguard | null;
+  releasePage: () => void;
   timer: number;
 }
 
+/** A real microphone always hears a little noise. This long without any means nothing is coming in. */
+const SILENT_MS = 12_000;
+
 export interface Recorder {
   status: RecorderStatus;
+  /** The meeting being recorded, or null when idle. */
+  meetingId: string | null;
+  /** The meeting that `error` and `notice` are about. */
+  about: string | null;
+  /** Where this recording starts on the meeting's clock, in seconds. */
+  base: number;
   /** Seconds recorded in the current session. */
   elapsed: number;
   /** Words heard but not yet final (browser captions only). */
@@ -97,7 +117,7 @@ export interface Recorder {
   liveMode: LiveMode;
   /** Pieces of audio waiting for the engine to transcribe. */
   backlog: number;
-  start: (options: { source: AudioSource; live: LiveMode }) => Promise<void>;
+  start: (meeting: Meeting, options: { source: AudioSource; live: LiveMode }) => Promise<void>;
   pause: () => void;
   resume: () => void;
   stop: () => Promise<void>;
@@ -115,12 +135,35 @@ function secondsOf(rec: ActiveRecording): number {
   return rec.session.seconds?.() ?? rec.accumulated + (rec.running ? (performance.now() - rec.resumedAt) / 1000 : 0);
 }
 
+const newRecording = (values: Pick<ActiveRecording, "language" | "mode" | "sessionId" | "meetingId" | "base">): ActiveRecording => ({
+  ...values,
+  // Filled in as soon as the audio starts. The record exists first so live pieces have somewhere to go.
+  session: undefined as unknown as RecordingSession,
+  transcriber: null,
+  chunker: null,
+  pending: Promise.resolve(),
+  inFlight: 0,
+  lastText: "",
+  accumulated: 0,
+  resumedAt: 0,
+  running: false,
+  wakeLock: null,
+  hiddenAt: 0,
+  hiddenSeconds: 0,
+  silentSince: 0,
+  sharedOnly: false,
+  guard: null,
+  releasePage: () => undefined,
+  timer: 0,
+});
+
 /**
- * Owns one recording at a time for a meeting. It lives above the tabs so a recording keeps running
- * while the person looks at minutes, attendees, or pictures.
+ * Owns the one recording that can run at a time. It lives above every page, so a recording carries
+ * on while the person reads another meeting, changes a setting, or looks something up.
  */
-export function useRecorder(meeting: Meeting | undefined, onFinished?: (recording: FinishedRecording) => void): Recorder {
+export function useRecorderCore(onFinished?: (recording: FinishedRecording) => void): Recorder {
   const [status, setStatus] = useState<RecorderStatus>("idle");
+  const [where, setWhere] = useState<{ meetingId: string; base: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [interim, setInterim] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -151,7 +194,7 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
         }
         if (isNative()) saveProgress(rec.sessionId, chunk.endSec);
       } catch (cause) {
-        if (mounted.current) setNotice(cause instanceof Error ? cause.message : "Transkrip langsung terputus. Rekaman audio tetap berjalan.");
+        if (mounted.current) setNotice(cause instanceof Error ? cause.message : t("Transkrip langsung terputus. Rekaman audio tetap berjalan.", "The live transcript was interrupted. The audio is still being recorded."));
       } finally {
         rec.inFlight -= 1;
         if (mounted.current) setBacklog((count) => Math.max(0, count - 1));
@@ -206,7 +249,7 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
       await addAsset({
         meetingId: rec.meetingId,
         kind: "audio",
-        name: `Rekaman ${todayISO()} ${nowHHMM().replace(":", ".")}.${extensionForMime(rec.session.mime)}`,
+        name: `${t("Rekaman", "Recording")} ${todayISO()} ${nowHHMM().replace(":", ".")}.${extensionForMime(rec.session.mime)}`,
         mime: rec.session.mime,
         blob,
         caption: "",
@@ -216,6 +259,7 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
         offsetSec: rec.base,
       });
     }
+    await rec.guard?.release();
     await db.meetings.update(rec.meetingId, { durationSec: Math.round(rec.base + total), endTime: nowHHMM(), updatedAt: Date.now() });
     if (!(await refine(rec, blob))) {
       // The tail of the recording is still on its way: send it, then wait for every piece to come back.
@@ -224,16 +268,31 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
     }
     await rec.pending;
     await rec.session.release?.().catch(() => undefined);
+    rec.releasePage();
+    const heard = (await db.meetings.get(rec.meetingId))?.segments.some((segment) => segment.source === rec.sessionId);
+    if (rec.mode === "engine" && blob.size > 0 && !heard && mounted.current) {
+      setNotice(t("Tidak ada ucapan yang terdengar di rekaman ini. Rekamannya tetap tersimpan. Periksa mikrofon dan sumber suara sebelum merekam lagi.", "No speech was heard in this recording. The recording is still saved. Check the microphone and the sound source before recording again."));
+    }
     if (announce) finished.current?.({ meetingId: rec.meetingId, sessionId: rec.sessionId, transcribed: rec.mode !== "off" });
   }, []);
+
+  const troubleOf = (rec: ActiveRecording): Recorder["trouble"] => {
+    const reported = rec.session.trouble?.() ?? null;
+    if (reported || rec.sharedOnly || isNative()) return reported;
+    if (rec.session.level() > 0) rec.silentSince = 0;
+    else if (rec.silentSince === 0) rec.silentSince = performance.now();
+    return rec.silentSince > 0 && performance.now() - rec.silentSince > SILENT_MS ? "muted" : null;
+  };
 
   /** Marks a recording as the running one and keeps its clock on screen. */
   const run = (rec: ActiveRecording) => {
     rec.resumedAt = performance.now();
     rec.running = true;
+    rec.releasePage = holdPage();
+    setWhere({ meetingId: rec.meetingId, base: rec.base });
     rec.timer = window.setInterval(() => {
       setElapsed(seconds());
-      setTrouble(rec.running ? (rec.session.trouble?.() ?? null) : null);
+      setTrouble(rec.running ? troubleOf(rec) : null);
       // After a long time minimized there is a stretch to catch up on, which goes faster in longer pieces.
       if ((rec.session.backlogSeconds?.() ?? 0) > 60) rec.chunker?.setLimits(40, 60);
       else rec.chunker?.setLimits(7, 15);
@@ -242,14 +301,15 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
   };
 
   const start = useCallback<Recorder["start"]>(
-    async ({ source, live }) => {
-      if (!meeting || active.current || status !== "idle") return;
+    async (meeting, { source, live }) => {
+      if (active.current || status !== "idle") return;
       setError(null);
       setNotice(null);
       setInterim("");
       setElapsed(0);
       setBacklog(0);
       setStatus("starting");
+      setWhere({ meetingId: meeting.id, base: meeting.durationSec });
 
       const sessionId = uid();
       const meetingId = meeting.id;
@@ -270,26 +330,9 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
       }
       setLiveMode(mode);
 
-      // The record is created before the audio starts so the chunker has somewhere to send its pieces.
-      const rec: ActiveRecording = {
-        session: undefined as unknown as RecordingSession,
-        transcriber,
-        chunker: null,
-        pending: Promise.resolve(),
-        inFlight: 0,
-        lastText: "",
-        language: meeting.language,
-        mode,
-        sessionId,
-        meetingId,
-        base,
-        accumulated: 0,
-        resumedAt: 0,
-        running: false,
-        wakeLock: null,
-        hiddenAt: 0,
-        timer: 0,
-      };
+      const rec = newRecording({ language: meeting.language, mode, sessionId, meetingId, base });
+      rec.transcriber = transcriber;
+      rec.sharedOnly = source === "system";
 
       try {
         let chunker: LiveChunker | null = null;
@@ -297,6 +340,10 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
           onPcm: mode === "engine" ? (frame: Float32Array) => chunker?.push(frame) : undefined,
           onEnded: () => void stopRef.current(),
           busy: () => rec.inFlight >= MAX_IN_FLIGHT,
+          onPiece: (piece: Blob, recorded: number, mime: string) => {
+            rec.guard ??= guardRecording({ id: sessionId, meetingId, base, mime, language: meeting.language, startedAt: Date.now() - recorded * 1000 });
+            rec.guard.add(piece, recorded);
+          },
         };
         const meta: RecordingMeta = { meetingId, sessionId, base, language: meeting.language, mode, startedAt: Date.now() };
         const session = isNative() ? await startNativeRecording({ ...hooks, id: sessionId, meta }) : await startRecording(source, hooks);
@@ -316,41 +363,25 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
     },
     // transcribeChunk only touches refs and stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [meeting, status],
+    [status],
   );
 
   // iOS can clear the page from memory while Notula is minimized. The app goes on recording, so when
   // the page comes back it takes the same recording up again.
-  const meetingId = meeting?.id;
   useEffect(() => {
-    if (!isNative() || !meetingId) return;
+    if (!isNative()) return;
     let cancelled = false;
     void (async () => {
       const running = await nativeStatus().catch(() => null);
       if (!running || running.state === "idle" || cancelled || active.current) return;
       const meta = parseMeta(running.meta);
-      if (!meta || meta.meetingId !== meetingId || meta.sessionId !== running.id) return;
+      if (!meta || meta.sessionId !== running.id) return;
+      // The meeting is made anew if it is gone, so the words have somewhere to land.
+      await runningMeeting().catch(() => null);
+      if (cancelled || active.current) return;
       const mode: LiveMode = meta.mode === "engine" ? "engine" : "off";
       const from = readProgress(meta.sessionId);
-      const rec: ActiveRecording = {
-        session: undefined as unknown as RecordingSession,
-        transcriber: null,
-        chunker: null,
-        pending: Promise.resolve(),
-        inFlight: 0,
-        lastText: "",
-        language: meta.language === "en" ? "en" : "id",
-        mode,
-        sessionId: meta.sessionId,
-        meetingId: meta.meetingId,
-        base: meta.base,
-        accumulated: 0,
-        resumedAt: 0,
-        running: false,
-        wakeLock: null,
-        hiddenAt: 0,
-        timer: 0,
-      };
+      const rec = newRecording({ language: meta.language === "en" ? "en" : "id", mode, sessionId: meta.sessionId, meetingId: meta.meetingId, base: meta.base });
       let chunker: LiveChunker | null = null;
       const session = await startNativeRecording({
         id: running.id,
@@ -372,9 +403,9 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
     return () => {
       cancelled = true;
     };
-    // Runs once per meeting. The helpers only touch refs and stable setters.
+    // Runs once. The helpers only touch refs and stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [meetingId]);
+  }, []);
 
   const mark = useCallback(async (kind: MarkKind) => {
     const rec = active.current;
@@ -410,7 +441,7 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
     try {
       await finish(true);
     } catch {
-      setError("Rekaman gagal disimpan. Transkrip yang sudah tercatat tetap aman.");
+      setError(t("Rekaman gagal disimpan. Transkrip yang sudah tercatat tetap aman.", "The recording could not be saved. The transcript so far is safe."));
     } finally {
       setElapsed(0);
       setTrouble(null);
@@ -420,7 +451,7 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
   }, [finish]);
   stopRef.current = stop;
 
-  // Leaving the meeting page ends the recording and keeps what was captured.
+  // The recorder only unmounts when the app itself goes away. Keep what was captured.
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -430,7 +461,8 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
   }, [finish]);
 
   // The browser lets go of the screen lock whenever the page is hidden. Take it again on return, and
-  // say so if the page was away long enough that the microphone may have been cut.
+  // say so if sound went missing meanwhile: phones and tablets cut the microphone of a hidden page,
+  // computers do not.
   useEffect(() => {
     if (status !== "recording" && status !== "paused") return;
     const onVisibility = () => {
@@ -439,16 +471,24 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
       if (!rec || isNative()) return;
       if (document.visibilityState === "hidden") {
         rec.hiddenAt = performance.now();
+        rec.hiddenSeconds = secondsOf(rec);
         return;
       }
       void keepScreenOn().then((lock) => {
         void rec.wakeLock?.release().catch(() => undefined);
         rec.wakeLock = lock;
       });
-      const awayMs = rec.hiddenAt ? performance.now() - rec.hiddenAt : 0;
+      const away = rec.hiddenAt ? (performance.now() - rec.hiddenAt) / 1000 : 0;
+      const missing = Math.round(away - (secondsOf(rec) - rec.hiddenSeconds));
       rec.hiddenAt = 0;
-      if (rec.running && awayMs > 3000) {
-        setNotice("Notula sempat berada di latar belakang, jadi rekaman mungkin terpotong selama itu. Biarkan Notula tetap di layar saat merekam.");
+      rec.session.revive?.();
+      if (rec.running && missing >= 3) {
+        setNotice(
+          t(
+            `Sekitar ${missing} detik tidak terekam saat Notula tidak tampil di layar. Di HP dan iPad, biarkan Notula tetap terbuka saat merekam, atau pakai aplikasi Notula untuk iPhone dan iPad.`,
+            `About ${missing} seconds were not recorded while Notula was off the screen. On phones and iPads, keep Notula open while recording, or use the Notula app for iPhone and iPad.`,
+          ),
+        );
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -467,5 +507,5 @@ export function useRecorder(meeting: Meeting | undefined, onFinished?: (recordin
 
   const level = useCallback(() => (active.current?.running ? active.current.session.level() : 0), []);
 
-  return { status, elapsed, interim, error, notice, liveMode, backlog, start, pause, resume, stop, level, mark, trouble, refining };
+  return { status, meetingId: status === "idle" ? null : (where?.meetingId ?? null), about: where?.meetingId ?? null, base: where?.base ?? 0, elapsed, interim, error, notice, liveMode, backlog, start, pause, resume, stop, level, mark, trouble, refining };
 }

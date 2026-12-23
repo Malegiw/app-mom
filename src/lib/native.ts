@@ -1,4 +1,6 @@
 import type { RecordingOptions, RecordingSession } from "./recorder";
+import { t } from "./i18n";
+import type { Lang } from "./types";
 
 /**
  * The bridge to the Notula app for iPhone and iPad (see `ios/`). iOS never lets a web page keep the
@@ -50,11 +52,11 @@ export const isNative = () => handler() !== null;
 
 async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   const target = handler();
-  if (!target) throw new Error("Aplikasi Notula untuk iPhone dan iPad tidak ditemukan.");
+  if (!target) throw new Error(t("Aplikasi Notula untuk iPhone dan iPad tidak ditemukan.", "The Notula app for iPhone and iPad was not found."));
   try {
     return (await target.postMessage({ command, ...args })) as T;
   } catch (cause) {
-    throw new Error(cause instanceof Error && cause.message ? cause.message : "Aplikasi Notula tidak menjawab.");
+    throw new Error(cause instanceof Error && cause.message ? cause.message : t("Aplikasi Notula tidak menjawab.", "The Notula app did not answer."));
   }
 }
 
@@ -92,6 +94,11 @@ export function parseMeta(raw: string): RecordingMeta | null {
 
 export const nativeStatus = () => call<NativeStatus>("status");
 
+/** The app's own messages (permission, interruptions, no connection) follow the language of the page. */
+export function tellNativeLanguage(lang: Lang): void {
+  if (isNative()) void call("language", { language: lang }).catch(() => undefined);
+}
+
 export interface Leftover {
   id: string;
   meta: string;
@@ -106,7 +113,7 @@ async function readAudio(id: string, bytes: number): Promise<Blob> {
   let offset = 0;
   while (offset < bytes) {
     const part = bytesFromBase64(await call<string>("audio", { id, offset, length: AUDIO_SLICE }));
-    if (part.length === 0) throw new Error("Rekaman tidak terbaca sampai selesai.");
+    if (part.length === 0) throw new Error(t("Rekaman tidak terbaca sampai selesai.", "The recording could not be read to the end."));
     parts.push(part);
     offset += part.length;
   }
@@ -131,7 +138,7 @@ export async function startNativeRecording(options: NativeSessionOptions): Promi
   const adopting = options.adoptFrom !== undefined;
   const id = options.id;
   let status = adopting ? await nativeStatus() : await call<NativeStatus>("start", { id, meta: JSON.stringify(options.meta) });
-  if (status.id !== id) throw new Error("Rekaman itu sudah tidak berjalan.");
+  if (status.id !== id) throw new Error(t("Rekaman itu sudah tidak berjalan.", "That recording is no longer running."));
 
   let heard = Math.floor((options.adoptFrom ?? 0) * NATIVE_RATE);
   let reading: Promise<void> = Promise.resolve();

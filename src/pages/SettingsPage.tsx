@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useSearchParams } from "react-router-dom";
+import { ChevronRight, Download, Upload } from "lucide-react";
 import { Alert } from "@/components/arc/alert/alert";
 import { Badge } from "@/components/arc/badge/badge";
 import { Button } from "@/components/arc/button/button";
@@ -10,45 +11,39 @@ import SegmentedControl from "@/components/arc/segmented-control/segmented-contr
 import { Select } from "@/components/arc/select/select";
 import { Switch } from "@/components/arc/switch/switch";
 import { LANGUAGE_OPTIONS } from "@/components/NewMeetingDialog";
+import { useRecorder } from "@/components/recorder/RecorderProvider";
+import { PALETTES, paletteLabel } from "@/lib/appearance";
+import { exportBackup, restoreBackup } from "@/lib/backup";
 import { db, deleteEverything } from "@/lib/db";
-import { enginePairing, refreshEngine, useEngine, type EngineInfo } from "@/lib/engine";
-import { ENGINE_MODEL_OPTIONS, MODEL_OPTIONS, saveSettings, useSettings } from "@/lib/settings";
-import type { Lang } from "@/lib/types";
+import { enginePairing, refreshEngine, useEngine, type EngineInfo, type Pairing as PairingDetails } from "@/lib/engine";
+import { downloadBlob } from "@/lib/export";
+import { formatBytes, todayISO } from "@/lib/format";
+import { DETAIL_LEVELS, detailHint, detailLabel, formatNumber, t } from "@/lib/i18n";
+import { isNative } from "@/lib/native";
+import { saveSettings, useSettings, type ReadingSize, type Settings, type ThemeChoice } from "@/lib/settings";
+import type { DetailLevel, Lang } from "@/lib/types";
 
 const PUBLISHED_APP = "https://malegiw.github.io/app-mom/";
-const percent = (share: number | null) => (share === null ? "" : `${Math.round(share * 100)}%`);
+const percent = (share: number | null) => (share === null ? "0%" : `${Math.round(share * 100)}%`);
 const capitalize = (text: string) => (text ? text[0].toUpperCase() + text.slice(1) : text);
 
-function engineLabel(engine: EngineInfo): { tone: "success" | "warning" | "neutral"; text: string } {
-  if (engine.state === "ready") return { tone: "success", text: "Terhubung" };
-  if (engine.state === "needs-code") return { tone: "warning", text: "Butuh kode akses" };
-  if (engine.state === "checking") return { tone: "neutral", text: "Memeriksa" };
-  return { tone: "neutral", text: "Belum terhubung" };
-}
+const engineModels = () => [
+  { value: "default", label: t("Bawaan Claude Code", "Claude Code's default") },
+  { value: "opus", label: t("Opus (paling teliti)", "Opus (most thorough)") },
+  { value: "sonnet", label: t("Sonnet (lebih hemat kuota)", "Sonnet (uses less of your plan)") },
+  { value: "haiku", label: t("Haiku (paling cepat)", "Haiku (fastest)") },
+];
+const apiModels = () => [
+  { value: "claude-opus-5-5", label: t("Claude Opus 5.5 (paling teliti)", "Claude Opus 5.5 (most thorough)") },
+  { value: "claude-sonnet-5-5", label: t("Claude Sonnet 5.5 (seimbang)", "Claude Sonnet 5.5 (balanced)") },
+  { value: "claude-haiku-5-5", label: t("Claude Haiku 5.5 (paling hemat)", "Claude Haiku 5.5 (cheapest)") },
+];
 
 export function SettingsPage() {
   const settings = useSettings();
-  const engine = useEngine();
-  const count = useLiveQuery(() => db.meetings.count(), []) ?? 0;
-  const [checking, setChecking] = useState(false);
-  const [pairing, setPairing] = useState<{ enabled: boolean; code: string; urls: string[] } | null>(null);
   const [params, setParams] = useSearchParams();
-  const [copiedLink, setCopiedLink] = useState(false);
   // An address that arrived in a link is only used after the person says yes: a link from anyone could name any server.
   const [offered, setOffered] = useState<string | null>(null);
-  const status = engineLabel(engine);
-  const ready = engine.state === "ready";
-  // On the engine's own computer the page is opened from localhost. Anywhere else it is a phone, tablet, or the published site.
-  const onEngineComputer = ["localhost", "127.0.0.1"].includes(window.location.hostname);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (ready && onEngineComputer) void enginePairing().then((result) => !cancelled && setPairing(result));
-    else setPairing(null);
-    return () => {
-      cancelled = true;
-    };
-  }, [ready, onEngineComputer, engine.lan]);
 
   useEffect(() => {
     const address = params.get("mesin")?.trim().replace(/\/+$/, "") ?? "";
@@ -57,18 +52,168 @@ export function SettingsPage() {
     setParams({}, { replace: true });
   }, [params, setParams]);
 
-  const remoteUrl = pairing?.urls.find((url) => url.endsWith(".ts.net")) ?? "";
-  const connectLink = remoteUrl ? `${PUBLISHED_APP}#/pengaturan?mesin=${encodeURIComponent(remoteUrl)}` : "";
+  return (
+    <main className="page narrow">
+      <div>
+        <h1 className="pageTitle">{t("Pengaturan", "Settings")}</h1>
+        <p className="lede">{t("Pengaturan tersimpan hanya di perangkat ini.", "Settings are kept on this device only.")}</p>
+      </div>
 
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(connectLink);
-      setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 2500);
-    } catch {
-      // Clipboard refused: the link is shown on screen to be copied by hand.
-    }
-  }
+      {offered ? (
+        <Alert tone="info" title={t("Sambungkan ke mesin Notula ini?", "Connect to this Notula engine?")}>
+          <div className="stack tight">
+            <p>
+              {t("Tautan yang Anda buka mengusulkan alamat", "The link you opened suggests the address")} <code>{offered}</code>.{" "}
+              {t("Sambungkan hanya jika itu mesin Anda sendiri, karena transkrip rapat dikirim ke sana.", "Connect only if it is your own engine, because meeting transcripts are sent there.")}
+            </p>
+            <div className="row">
+              <Button
+                className="tone-accent"
+                size="sm"
+                onClick={() => {
+                  saveSettings({ engineUrl: offered });
+                  setOffered(null);
+                  void refreshEngine();
+                }}
+              >
+                {t("Sambungkan", "Connect")}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => setOffered(null)}>
+                {t("Abaikan", "Ignore")}
+              </Button>
+            </div>
+          </div>
+        </Alert>
+      ) : null}
+
+      <div className="settings">
+        <EngineSection settings={settings} />
+        <AppearanceSection settings={settings} />
+
+        <Section id="notulen" title={t("Notulen", "Minutes")}>
+          <div className="group">
+            <Row title={t("Bahasa notulen", "Language of the minutes")} hint={t("Juga dipakai untuk judul bagian di berkas ekspor.", "Also used for the headings in exported files.")}>
+              <SegmentedControl label={t("Bahasa notulen", "Language of the minutes")} options={LANGUAGE_OPTIONS} value={settings.language} onValueChange={(language) => saveSettings({ language: language as Lang })} />
+            </Row>
+            <Row title={t("Tingkat rincian", "Level of detail")} hint={detailHint(settings.detail)}>
+              <SegmentedControl label={t("Tingkat rincian", "Level of detail")} options={DETAIL_LEVELS.map((value) => ({ value, label: detailLabel(value) }))} value={settings.detail} onValueChange={(detail) => saveSettings({ detail: detail as DetailLevel })} />
+            </Row>
+            <Toggle id="auto" title={t("Notulen otomatis", "Automatic minutes")} hint={t("Begitu selesai mendengarkan, Claude langsung menyusun notulen.", "As soon as listening ends, Claude writes the minutes.")} checked={settings.autoMinutes} onChange={(autoMinutes) => saveSettings({ autoMinutes })} />
+            <Toggle id="visual" title={t("Gambar buatan Claude", "Pictures by Claude")} hint={t("Claude menggambar diagram dan infografik untuk notulen.", "Claude draws diagrams and infographics for the minutes.")} checked={settings.makeVisuals} onChange={(makeVisuals) => saveSettings({ makeVisuals })} />
+          </div>
+          <Select label={t("Model Claude di mesin", "Claude model on the engine")} options={engineModels()} value={settings.engineModel || "default"} onValueChange={(engineModel) => saveSettings({ engineModel })} />
+        </Section>
+
+        <Section id="rekaman" title={t("Rekaman", "Recording")}>
+          <div className="group">
+            <Toggle id="ulang" title={t("Baca ulang seluruh rekaman", "Read the whole recording again")} hint={t("Setelah selesai, mesin mentranskripsikan rekaman utuh sekali lagi. Hasilnya lebih tepat daripada transkrip langsung.", "When you finish, the engine transcribes the full recording once more. The result is more accurate than the live transcript.")} checked={settings.refineTranscript} onChange={(refineTranscript) => saveSettings({ refineTranscript })} />
+            <Toggle id="audio" title={t("Ambil audionya saja dari video", "Keep only the audio of videos")} hint={t("Video impor dikecilkan menjadi sekitar 20 MB per jam sebelum dikirim dan disimpan.", "Imported videos shrink to about 20 MB per hour before they are sent and stored.")} checked={settings.importAudioOnly} onChange={(importAudioOnly) => saveSettings({ importAudioOnly })} />
+          </div>
+        </Section>
+
+        <Section id="dokumen" title={t("Dokumen", "Documents")} lede={t("Tampil di kepala berkas Word, Excel, dan PowerPoint.", "Shown at the top of Word, Excel, and PowerPoint files.")}>
+          <div className="fieldGrid">
+            <Input label={t("Nama organisasi", "Organization")} value={settings.organization} onChange={(event) => saveSettings({ organization: event.target.value })} />
+            <Input label={t("Nama notulis", "Note-taker")} value={settings.notetaker} onChange={(event) => saveSettings({ notetaker: event.target.value })} />
+          </div>
+        </Section>
+
+        <DataSection />
+
+        <Section id="tanpa-mesin" title={t("Tanpa mesin", "Without the engine")}>
+          <p>
+            {t("Saat mesin mati, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama. Kunci API tidak diperlukan.", "When the engine is off, the Minutes tab offers copying and pasting through claude.ai with the same subscription. No API key is needed.")}
+          </p>
+          <details className="fold">
+            <summary>
+              <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              {t("Pakai kunci API (ditagih terpisah dari langganan)", "Use an API key (billed separately from the subscription)")}
+            </summary>
+            <div className="stack">
+              <Input label={t("Kunci API Claude", "Claude API key")} type="password" autoComplete="off" spellCheck={false} value={settings.anthropicKey} onChange={(event) => saveSettings({ anthropicKey: event.target.value.trim() })} />
+              <Select label={t("Model untuk kunci API", "Model for the API key")} options={apiModels()} value={settings.model} onValueChange={(model) => saveSettings({ model })} />
+              <Input label={t("Kunci API ElevenLabs untuk transkripsi", "ElevenLabs API key for transcription")} type="password" autoComplete="off" spellCheck={false} value={settings.elevenLabsKey} onChange={(event) => saveSettings({ elevenLabsKey: event.target.value.trim() })} />
+            </div>
+          </details>
+        </Section>
+      </div>
+    </main>
+  );
+}
+
+function Section({ id, title, lede, action, children }: { id: string; title: string; lede?: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="settingsSection" aria-labelledby={`s-${id}`}>
+      <div className="sectionHead">
+        <h2 id={`s-${id}`} className="sectionTitle">
+          {title}
+        </h2>
+        {action}
+      </div>
+      {lede ? <p>{lede}</p> : null}
+      {children}
+    </section>
+  );
+}
+
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children?: ReactNode }) {
+  return (
+    <div className="optionRow">
+      <div className="optionText">
+        <strong>{title}</strong>
+        {hint ? <p>{hint}</p> : null}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Toggle({ id, title, hint, checked, onChange }: { id: string; title: string; hint: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <div className="optionRow keep">
+      <div className="optionText">
+        <strong id={`set-${id}`}>{title}</strong>
+        <p>{hint}</p>
+      </div>
+      <Switch aria-labelledby={`set-${id}`} checked={checked} onCheckedChange={onChange} />
+    </div>
+  );
+}
+
+interface Check {
+  title: string;
+  ok: boolean;
+  text: string;
+}
+
+function checksOf(engine: EngineInfo): Check[] {
+  return [
+    {
+      title: t("Transkripsi", "Transcription"),
+      ok: engine.whisper,
+      text: engine.whisper ? t("Whisper siap. Suara tidak dikirim ke layanan mana pun.", "Whisper is ready. Your audio is not sent to any service.") : t("Whisper atau modelnya belum terpasang di komputer mesin.", "Whisper or its model is not installed on the engine's computer."),
+    },
+    {
+      title: "Claude Code",
+      ok: engine.claude.installed && engine.claude.loggedIn,
+      text: !engine.claude.installed
+        ? t("Claude Code belum terpasang di komputer mesin.", "Claude Code is not installed on the engine's computer.")
+        : engine.claude.loggedIn
+          ? t(`Masuk dengan langganan ${capitalize(engine.claude.plan)}`.trim(), `Signed in with your ${capitalize(engine.claude.plan)} subscription`.replace("  ", " "))
+          : t("Belum masuk. Di Terminal komputer mesin, jalankan claude lalu ketik /login.", "Not signed in. In Terminal on the engine's computer, run claude and type /login."),
+    },
+  ];
+}
+
+function EngineSection({ settings }: { settings: Settings }) {
+  const engine = useEngine();
+  const [checking, setChecking] = useState(false);
+  const ready = engine.state === "ready";
+  // On the engine's own computer the page is opened from localhost. Anywhere else it is a phone, tablet, or the published site.
+  const onEngineComputer = ["localhost", "127.0.0.1"].includes(window.location.hostname);
+  const checks = checksOf(engine);
+  const problems = ready ? checks.filter((check) => !check.ok) : [];
+  const usage = engine.usage && (engine.usage.fiveHour !== null || engine.usage.sevenDay !== null) ? engine.usage : null;
 
   async function recheck() {
     setChecking(true);
@@ -77,257 +222,302 @@ export function SettingsPage() {
   }
 
   return (
-    <main className="page narrow">
-      <div>
-        <h1 className="pageTitle">Pengaturan</h1>
-        <p className="lede">Pengaturan tersimpan hanya di perangkat ini.</p>
-      </div>
-
-      {offered ? (
-        <Alert tone="info" title="Sambungkan ke mesin Notula ini?">
-          <p>
-            Tautan yang Anda buka mengusulkan alamat <code>{offered}</code>. Hanya sambungkan jika itu alamat mesin Anda sendiri, karena transkrip rapat akan dikirim ke sana.
-          </p>
-          <div className="row">
-            <Button
-              className="tone-blue"
-              size="sm"
-              onClick={() => {
-                saveSettings({ engineUrl: offered });
-                setOffered(null);
-                void refreshEngine();
-              }}
-            >
-              Sambungkan
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setOffered(null)}>
-              Abaikan
-            </Button>
-          </div>
-        </Alert>
-      ) : null}
-
-      <section className="settingsSection" aria-labelledby="s-cara">
-        <h2 id="s-cara" className="sectionTitle">
-          Tiga cara menyusun notulen
-        </h2>
-        <p>Situs web tidak boleh memakai langganan Claude Anda secara langsung. Karena itu ada tiga cara, dari yang paling otomatis:</p>
-        <ol className="steps">
-          <li>
-            <strong>Mesin Notula (otomatis, tanpa biaya tambahan).</strong> Program kecil di MacBook Anda yang menjalankan Claude Code dengan langganan Anda. Notulen dan gambar jadi sendiri. Perlu
-            dinyalakan di MacBook; HP dan iPad memakainya lewat kode akses.
-          </li>
-          <li>
-            <strong>Kunci API (otomatis, ditagih terpisah).</strong> Berjalan di perangkat mana saja tanpa mesin, tetapi dibayar per pemakaian di luar langganan.
-          </li>
-          <li>
-            <strong>Salin-tempel (manual, gratis).</strong> Tanpa mesin dan tanpa kunci: dua ketukan ke claude.ai dan kembali. Jawaban Claude ikut membawa gambar.
-          </li>
-        </ol>
-      </section>
-
-      <section className="settingsSection" aria-labelledby="s-mesin">
-        <div className="sectionHead">
-          <h2 id="s-mesin" className="sectionTitle">
-            Mesin Notula
-          </h2>
-          <Button variant="secondary" size="sm" onClick={() => void recheck()} loading={checking}>
-            Periksa lagi
-          </Button>
-        </div>
-        <p>
-          Mesin adalah program kecil di komputer Anda. Ia mengubah suara menjadi teks dengan Whisper dan meminta Claude Code menyusun notulen beserta gambarnya, memakai langganan Claude Anda. Tidak ada
-          kunci API dan tidak ada biaya di luar langganan.
-        </p>
-
-        <div className="group">
-          <div className="optionRow">
-            <div className="optionText">
-              <strong>Mesin</strong>
-              <p>
-                {ready
-                  ? `Versi ${engine.version}${engine.base ? `, di ${engine.base}` : ""}`
-                  : engine.state === "needs-code"
-                    ? "Mesin ditemukan. Isi kode akses di bawah untuk memakainya dari perangkat ini."
-                    : "Di komputer, jalankan npm start di folder proyek, lalu buka http://localhost:8787."}
-              </p>
-            </div>
-            <Badge tone={status.tone}>{status.text}</Badge>
-          </div>
-          {ready ? (
+    <Section
+      id="mesin"
+      title={t("Mesin Notula", "Notula engine")}
+      lede={t("Program di komputer Anda yang mengubah suara menjadi teks dan meminta Claude menyusun notulen, memakai langganan Anda.", "A program on your computer that turns speech into text and has Claude write the minutes, using your subscription.")}
+      action={
+        <Button variant="secondary" size="sm" onClick={() => void recheck()} loading={checking}>
+          {t("Periksa lagi", "Check again")}
+        </Button>
+      }
+    >
+      {engine.state === "offline" ? (
+        <Alert tone="warning" title={t("Mesin belum terhubung", "The engine is not connected")}>
+          {onEngineComputer ? (
             <>
-              <div className="optionRow">
-                <div className="optionText">
-                  <strong>Transkripsi di komputer</strong>
-                  <p>{engine.whisper ? "Whisper siap. Suara tidak dikirim ke layanan mana pun." : "Whisper atau modelnya belum terpasang di komputer mesin."}</p>
-                </div>
-                <Badge tone={engine.whisper ? "success" : "warning"}>{engine.whisper ? "Siap" : "Belum siap"}</Badge>
-              </div>
-              <div className="optionRow">
-                <div className="optionText">
-                  <strong>Claude Code</strong>
-                  <p>
-                    {!engine.claude.installed
-                      ? "Claude Code belum terpasang di komputer mesin."
-                      : engine.claude.loggedIn
-                        ? `Masuk dengan langganan${engine.claude.plan ? ` ${capitalize(engine.claude.plan)}` : ""}.`
-                        : "Belum masuk. Di Terminal, jalankan claude lalu ketik /login."}
-                  </p>
-                  {engine.usage && (engine.usage.fiveHour !== null || engine.usage.sevenDay !== null) ? (
-                    <p style={{ fontVariantNumeric: "tabular-nums" }}>
-                      Kuota terpakai: {percent(engine.usage.fiveHour)} dari jatah 5 jam, {percent(engine.usage.sevenDay)} dari jatah 7 hari.
-                    </p>
-                  ) : null}
-                </div>
-                <Badge tone={engine.claude.loggedIn ? "success" : "warning"}>{engine.claude.loggedIn ? "Siap" : "Belum siap"}</Badge>
-              </div>
-            </>
-          ) : null}
-        </div>
-
-        <Select label="Model Claude untuk notulen" options={ENGINE_MODEL_OPTIONS} value={settings.engineModel || "default"} onValueChange={(engineModel) => saveSettings({ engineModel })} />
-        <div className="group">
-          <div className="optionRow">
-            <div className="optionText">
-              <strong id="set-auto">Notulen otomatis</strong>
-              <p>Begitu selesai mendengarkan, Claude langsung menyusun notulen.</p>
-            </div>
-            <Switch aria-labelledby="set-auto" checked={settings.autoMinutes} onCheckedChange={(autoMinutes) => saveSettings({ autoMinutes })} />
-          </div>
-          <div className="optionRow">
-            <div className="optionText">
-              <strong id="set-visual">Gambar buatan Claude</strong>
-              <p>Claude menggambar diagram dan infografik untuk notulen.</p>
-            </div>
-            <Switch aria-labelledby="set-visual" checked={settings.makeVisuals} onCheckedChange={(makeVisuals) => saveSettings({ makeVisuals })} />
-          </div>
-        </div>
-        <div className="labeled">
-          <span>Bahasa notulen</span>
-          <div>
-            <SegmentedControl label="Bahasa notulen" options={LANGUAGE_OPTIONS} value={settings.language} onValueChange={(language) => saveSettings({ language: language as Lang })} />
-          </div>
-        </div>
-      </section>
-
-      <section className="settingsSection" aria-labelledby="s-hp">
-        <h2 id="s-hp" className="sectionTitle">
-          Memakai mesin dari HP dan iPad
-        </h2>
-        {onEngineComputer ? (
-          pairing?.enabled ? (
-            <>
-              <p>
-                Kode akses adalah kata sandi pendek agar hanya perangkat Anda yang bisa memakai mesin. Di HP atau iPad, buka Pengaturan, isi Alamat mesin dengan salah satu alamat ini (alamat Tailscale bisa dipakai dari mana saja, alamat lain hanya di Wi-Fi yang sama), lalu isi kode akses di bawah.
-              </p>
-              <div className="group">
-                {pairing.urls.map((url) => (
-                  <div key={url} className="optionRow">
-                    <code>{url}</code>
-                  </div>
-                ))}
-                <div className="optionRow">
-                  <div className="optionText">
-                    <strong>Kode akses</strong>
-                    <p>Hanya perangkat yang tahu kode ini yang bisa memakai mesin.</p>
-                  </div>
-                  <code>{pairing.code}</code>
-                </div>
-              </div>
-              {connectLink ? (
-                <>
-                  <p>
-                    Lewat Tailscale kode akses tidak perlu diisi: mesin mengenali akun Tailscale Anda. Cukup buka tautan sambung ini di HP atau iPad (kirim lewat AirDrop, Catatan, atau Pesan), lalu ketuk
-                    Sambungkan.
-                  </p>
-                  <div className="row">
-                    <Button variant="secondary" size="sm" onClick={() => void copyLink()}>
-                      {copiedLink ? "Tautan tersalin" : "Salin tautan sambung"}
-                    </Button>
-                  </div>
-                </>
-              ) : null}
+              {t("Di folder proyek, jalankan", "In the project folder, run")} <code>npm start</code>, {t("lalu ketuk Periksa lagi.", "then tap Check again.")}
             </>
           ) : (
-            <p>
-              Agar HP dan iPad bisa memakai mesin ini dari mana saja, jalankan mesin dengan <code>npm run start:remote</code> (perlu Tailscale). Alamat dan kode aksesnya akan muncul di sini.
-            </p>
-          )
-        ) : (
-          <Input
-            label="Kode akses mesin (kosongkan jika lewat Tailscale)"
-            description="Lewat alamat Tailscale kode tidak diperlukan. Untuk Wi-Fi yang sama, kode tampil di Pengaturan pada komputer mesin."
-            autoComplete="off"
-            autoCapitalize="characters"
-            spellCheck={false}
-            value={settings.engineCode}
-            onChange={(event) => saveSettings({ engineCode: event.target.value.trim().toUpperCase() })}
-            onBlur={() => void refreshEngine()}
-          />
-        )}
-        <Input
-          label="Alamat mesin"
-          description="Di HP dan iPad, isi alamat https dari komputer mesin (lihat Pengaturan di komputer itu). Di komputer mesin, kosongkan."
-          placeholder="https://nama-mac.tailnet.ts.net"
-          autoComplete="off"
-          spellCheck={false}
-          value={settings.engineUrl}
-          onChange={(event) => saveSettings({ engineUrl: event.target.value.trim() })}
-          onBlur={() => void refreshEngine()}
-        />
-      </section>
+            t("Pastikan komputer mesin menyala dan tidak tidur, dan Tailscale aktif di komputer itu dan di perangkat ini. Lalu ketuk Periksa lagi.", "Make sure the engine's computer is on and awake, and that Tailscale is active both there and on this device. Then tap Check again.")
+          )}
+        </Alert>
+      ) : engine.state === "needs-code" ? (
+        <Alert tone="warning" title={t("Mesin butuh kode akses", "The engine needs its access code")}>
+          {t("Kodenya tampil di Pengaturan pada komputer mesin. Lewat alamat Tailscale (berakhiran .ts.net) kode tidak diperlukan.", "The code is shown in Settings on the engine's computer. Through a Tailscale address (ending in .ts.net) no code is needed.")}
+        </Alert>
+      ) : null}
+      {problems.map((check) => (
+        <Alert key={check.title} tone="warning" title={check.title}>
+          {check.text}
+        </Alert>
+      ))}
 
-      <section className="settingsSection" aria-labelledby="s-claude">
-        <h2 id="s-claude" className="sectionTitle">
-          Tanpa mesin: salin-tempel atau kunci API
-        </h2>
-        <p>
-          Bila mesin tidak menyala, buka tab Notulen lalu ketuk Buat notulen: aplikasi menyalin prompt dan membuka claude.ai, lalu Anda menempel jawabannya kembali dengan satu ketukan. Atau isi kunci
-          API di bawah agar semuanya otomatis; kunci ditagih terpisah dari langganan.
-        </p>
-        <Input
-          label="Kunci API Claude (opsional)"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="sk-ant-..."
-          value={settings.anthropicKey}
-          onChange={(event) => saveSettings({ anthropicKey: event.target.value.trim() })}
-        />
-        <Select label="Model untuk kunci API" options={MODEL_OPTIONS} value={settings.model} onValueChange={(model) => saveSettings({ model })} />
-        <Input
-          label="Kunci API ElevenLabs (opsional)"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          value={settings.elevenLabsKey}
-          onChange={(event) => saveSettings({ elevenLabsKey: event.target.value.trim() })}
-        />
-      </section>
+      {ready ? (
+        <div className="group">
+          <Row title={problems.length === 0 ? t("Transkrip dan notulen otomatis siap", "Automatic transcripts and minutes are ready") : t("Mesin terhubung", "Engine connected")} hint={[t(`Versi ${engine.version}`, `Version ${engine.version}`), engine.base.replace(/^https?:\/\//, "")].filter(Boolean).join(", ")}>
+            <Badge tone="success">{t("Terhubung", "Connected")}</Badge>
+          </Row>
+          {checks
+            .filter((check) => check.ok)
+            .map((check) => (
+              <Row key={check.title} title={check.title} hint={check.text} />
+            ))}
+          {usage ? <Row title={t("Kuota langganan terpakai", "Subscription used")} hint={<span className="nums">{t(`${percent(usage.fiveHour)} dari jatah 5 jam, ${percent(usage.sevenDay)} dari jatah 7 hari`, `${percent(usage.fiveHour)} of the 5 hour limit, ${percent(usage.sevenDay)} of the 7 day limit`)}</span>} /> : null}
+        </div>
+      ) : null}
 
-      <section className="settingsSection" aria-labelledby="s-dokumen">
-        <h2 id="s-dokumen" className="sectionTitle">
-          Dokumen
-        </h2>
-        <p>Tampil di kepala berkas Word, Excel, dan PowerPoint.</p>
-        <Input label="Nama organisasi" value={settings.organization} onChange={(event) => saveSettings({ organization: event.target.value })} />
-        <Input label="Nama notulis" description="Dipakai sebagai notulis untuk rapat baru." value={settings.notetaker} onChange={(event) => saveSettings({ notetaker: event.target.value })} />
-      </section>
-
-      <section className="settingsSection" aria-labelledby="s-data">
-        <h2 id="s-data" className="sectionTitle">
-          Data
-        </h2>
-        <p>
-          {count > 0 ? `${count} rapat tersimpan di browser perangkat ini.` : "Belum ada rapat yang tersimpan."} Data tidak disinkronkan ke perangkat lain. Menghapus data browser juga menghapus
-          rapat, jadi ekspor notulen yang penting.
-        </p>
-        {count > 0 ? (
-          <div>
-            <ConfirmMorph label="Hapus semua rapat" prompt={`Hapus ${count} rapat selamanya?`} confirmLabel="Tahan untuk menghapus" confirmMode="hold" onConfirm={() => deleteEverything()} />
+      {onEngineComputer ? null : (
+        <div className="fieldGrid">
+          <div className={engine.state === "needs-code" || settings.engineCode ? undefined : "span2"}>
+            <Input
+              label={t("Alamat mesin", "Engine address")}
+              description={t("Terisi sendiri bila Anda membuka tautan sambung dari komputer mesin.", "Filled in for you when you open the connect link from the engine's computer.")}
+              placeholder="https://nama-mac.tailnet.ts.net"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={settings.engineUrl}
+              onChange={(event) => saveSettings({ engineUrl: event.target.value.trim() })}
+              onBlur={() => void refreshEngine()}
+            />
           </div>
-        ) : null}
-      </section>
-    </main>
+          {engine.state === "needs-code" || settings.engineCode ? (
+            <Input label={t("Kode akses", "Access code")} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={settings.engineCode} onChange={(event) => saveSettings({ engineCode: event.target.value.trim().toUpperCase() })} onBlur={() => void refreshEngine()} />
+          ) : null}
+        </div>
+      )}
+      {onEngineComputer && ready ? <Pairing engine={engine} /> : null}
+    </Section>
+  );
+}
+
+/** Shown on the engine's own computer: how the other devices reach it. */
+function Pairing({ engine }: { engine: EngineInfo }) {
+  const [pairing, setPairing] = useState<PairingDetails | null>(null);
+  const [copied, setCopied] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    void enginePairing().then((result) => !cancelled && setPairing(result));
+    return () => {
+      cancelled = true;
+    };
+  }, [engine]);
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
+      window.setTimeout(() => setCopied(""), 2500);
+    } catch {
+      // Clipboard refused: every address is on screen to be copied by hand.
+    }
+  }
+
+  if (!pairing) return null;
+  if (!pairing.enabled) {
+    return (
+      <p>
+        {t("Agar iPhone, iPad, dan MacBook bisa memakai mesin ini dari mana saja, jalankan dengan", "To use this engine from your iPhone, iPad, and MacBook anywhere, start it with")} <code>npm run start:remote</code> {t("(perlu Tailscale).", "(needs Tailscale).")}
+      </p>
+    );
+  }
+  const remote = pairing.urls.find((url) => url.endsWith(".ts.net")) ?? "";
+  const query = `pengaturan?mesin=${encodeURIComponent(remote)}`;
+  const links = remote
+    ? [
+        { title: t("Tautan untuk browser", "Link for the browser"), hint: t("Buka di Safari atau Chrome pada perangkat lain, lalu ketuk Sambungkan.", "Open it in Safari or Chrome on the other device, then tap Connect."), url: `${PUBLISHED_APP}#/${query}` },
+        { title: t("Tautan untuk aplikasi iPhone dan iPad", "Link for the iPhone and iPad app"), hint: t("Untuk aplikasi Notula yang dipasang lewat Xcode.", "For the Notula app installed with Xcode."), url: `notula://${query}` },
+      ]
+    : [];
+
+  return (
+    <>
+      <h3>{t("Sambungkan perangkat lain", "Connect other devices")}</h3>
+      {pairing.tailscale === "stopped" ? (
+        <Alert tone="warning" title={t("Tailscale sedang mati di komputer ini", "Tailscale is off on this computer")}>
+          {t("iPhone dan iPad hanya bisa tersambung dari Wi-Fi yang sama. Buka Tailscale di komputer ini, nyalakan, lalu ketuk Periksa lagi.", "Your iPhone and iPad can only connect from the same Wi-Fi. Open Tailscale on this computer, turn it on, then tap Check again.")}
+        </Alert>
+      ) : null}
+      {pairing.tailscale === "missing" ? (
+        <Alert tone="warning" title={t("Tailscale belum terpasang di komputer ini", "Tailscale is not installed on this computer")}>
+          {t("Tanpa Tailscale, iPhone dan iPad hanya bisa tersambung dari Wi-Fi yang sama.", "Without Tailscale, your iPhone and iPad can only connect from the same Wi-Fi.")}
+        </Alert>
+      ) : null}
+      <div className="group">
+        {links.map((link) => (
+          <Row key={link.url} title={link.title} hint={link.hint}>
+            <Button variant="secondary" size="sm" onClick={() => void copy(link.url)}>
+              {copied === link.url ? t("Tersalin", "Copied") : t("Salin tautan", "Copy link")}
+            </Button>
+          </Row>
+        ))}
+        {pairing.urls.map((url) => (
+          <Row key={url} title={url.endsWith(".ts.net") ? t("Alamat dari mana saja", "Address from anywhere") : t("Alamat di Wi-Fi yang sama", "Address on the same Wi-Fi")} hint={<code>{url}</code>} />
+        ))}
+        <Row title={t("Kode akses", "Access code")} hint={t("Hanya diminta di Wi-Fi yang sama. Lewat Tailscale tidak perlu.", "Only asked for on the same Wi-Fi. Not needed through Tailscale.")}>
+          <code>{pairing.code}</code>
+        </Row>
+      </div>
+    </>
+  );
+}
+
+function AppearanceSection({ settings }: { settings: Settings }) {
+  const themes: { value: ThemeChoice; label: string }[] = [
+    { value: "system", label: t("Ikut perangkat", "Match device") },
+    { value: "light", label: t("Terang", "Light") },
+    { value: "dark", label: t("Gelap", "Dark") },
+  ];
+  const sizes: { value: ReadingSize; label: string }[] = [
+    { value: "normal", label: t("Biasa", "Normal") },
+    { value: "large", label: t("Besar", "Large") },
+    { value: "xlarge", label: t("Terbesar", "Largest") },
+  ];
+  return (
+    <Section id="tampilan" title={t("Tampilan", "Appearance")}>
+      <div className="group">
+        <Row title={t("Bahasa aplikasi", "App language")}>
+          <SegmentedControl label={t("Bahasa aplikasi", "App language")} options={LANGUAGE_OPTIONS} value={settings.uiLanguage} onValueChange={(uiLanguage) => saveSettings({ uiLanguage: uiLanguage as Lang })} />
+        </Row>
+        <Row title={t("Terang atau gelap", "Light or dark")}>
+          <SegmentedControl label={t("Terang atau gelap", "Light or dark")} options={themes} value={settings.theme} onValueChange={(theme) => saveSettings({ theme: theme as ThemeChoice })} />
+        </Row>
+        <Row title={t("Ukuran teks bacaan", "Reading text size")} hint={t("Untuk notulen dan transkrip.", "For minutes and transcripts.")}>
+          <SegmentedControl label={t("Ukuran teks bacaan", "Reading text size")} options={sizes} value={settings.readingSize} onValueChange={(readingSize) => saveSettings({ readingSize: readingSize as ReadingSize })} />
+        </Row>
+      </div>
+      <fieldset className="paletteField">
+        <legend>{t("Tema warna", "Color theme")}</legend>
+        <div className="palettes">
+          {PALETTES.map((palette) => (
+            <label key={palette} className="palette">
+              <input type="radio" name="palette" className="srOnly" value={palette} checked={settings.palette === palette} onChange={() => saveSettings({ palette })} />
+              <span className="swatch" data-swatch={palette} aria-hidden="true">
+                {[10, 18, 24, 14, 20].map((height, index) => (
+                  <i key={index} style={{ height }} />
+                ))}
+              </span>
+              {paletteLabel(palette)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+    </Section>
+  );
+}
+
+function DataSection() {
+  const { recorder } = useRecorder();
+  const count = useLiveQuery(() => db.meetings.count(), []) ?? 0;
+  const picker = useRef<HTMLInputElement>(null);
+  const [used, setUsed] = useState(0);
+  const [saving, setSaving] = useState<number | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [message, setMessage] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void db.assets
+      .toArray()
+      .then((assets) => !cancelled && setUsed(assets.reduce((sum, asset) => sum + asset.blob.size, 0)))
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [count]);
+
+  async function save() {
+    setMessage(null);
+    setSaving(0);
+    try {
+      const { blob, meetings } = await exportBackup(setSaving);
+      downloadBlob(blob, `${t("Cadangan Notula", "Notula backup")} ${todayISO()}.zip`);
+      setMessage({ tone: "success", text: t(`${formatNumber(meetings)} rapat masuk ke berkas cadangan (${formatBytes(blob.size)}).`, `${formatNumber(meetings)} meetings are in the backup file (${formatBytes(blob.size)}).`) });
+    } catch {
+      setMessage({ tone: "danger", text: t("Cadangan gagal dibuat. Memori perangkat mungkin tidak cukup untuk semua rekaman.", "The backup could not be made. The device may not have enough memory for every recording.") });
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function restore(file: File) {
+    setMessage(null);
+    setRestoring(true);
+    try {
+      const { added, updated, kept } = await restoreBackup(file);
+      setMessage({
+        tone: "success",
+        text: t(`${formatNumber(added)} rapat ditambahkan, ${formatNumber(updated)} diperbarui, ${formatNumber(kept)} sudah sama atau lebih baru di perangkat ini.`, `${formatNumber(added)} meetings added, ${formatNumber(updated)} updated, ${formatNumber(kept)} already the same or newer on this device.`),
+      });
+    } catch (cause) {
+      setMessage({ tone: "danger", text: cause instanceof Error ? cause.message : t("Cadangan gagal dibaca.", "The backup could not be read.") });
+    } finally {
+      setRestoring(false);
+    }
+  }
+
+  return (
+    <Section
+      id="data"
+      title={t("Data dan cadangan", "Data and backup")}
+      lede={
+        count > 0
+          ? t(`${formatNumber(count)} rapat${used > 0 ? ` dan ${formatBytes(used)} rekaman serta gambar` : ""} tersimpan di perangkat ini saja.`, `${formatNumber(count)} ${count === 1 ? "meeting" : "meetings"}${used > 0 ? ` and ${formatBytes(used)} of recordings and pictures` : ""} are kept on this device only.`)
+          : t("Belum ada rapat yang tersimpan di perangkat ini.", "No meetings on this device yet.")
+      }
+    >
+      {message ? (
+        <Alert tone={message.tone} title={message.tone === "success" ? t("Selesai", "Done") : t("Belum berhasil", "That did not work")} onDismiss={() => setMessage(null)}>
+          {message.text}
+        </Alert>
+      ) : null}
+      <div className="group">
+        <Row title={t("Simpan cadangan", "Save a backup")} hint={t("Satu berkas berisi semua rapat, rekaman, dan gambar. Simpan di iCloud Drive agar aman.", "One file with every meeting, recording, and picture. Keep it in iCloud Drive to be safe.")}>
+          <Button variant="secondary" size="sm" onClick={() => void save()} loading={saving !== null} disabled={count === 0}>
+            <Download size={16} strokeWidth={1.75} aria-hidden="true" />
+            {t("Simpan", "Save")}
+          </Button>
+        </Row>
+        <Row
+          title={t("Pulihkan cadangan", "Restore a backup")}
+          hint={
+            isNative()
+              ? t("Pindahkan rapat dari Notula di Safari: simpan cadangan di sana, lalu pilih berkasnya di sini.", "Move meetings over from Notula in Safari: save a backup there, then choose the file here.")
+              : t("Menambah rapat dari berkas cadangan. Rapat yang lebih baru di sini tidak tertimpa.", "Adds the meetings from a backup file. Newer versions on this device are not overwritten.")
+          }
+        >
+          <Button variant="secondary" size="sm" onClick={() => picker.current?.click()} loading={restoring}>
+            <Upload size={16} strokeWidth={1.75} aria-hidden="true" />
+            {t("Pilih berkas", "Choose file")}
+          </Button>
+          <input
+            ref={picker}
+            type="file"
+            accept=".zip,application/zip"
+            hidden
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file) void restore(file);
+            }}
+          />
+        </Row>
+      </div>
+      {count > 0 && recorder.meetingId === null ? (
+        <div>
+          <ConfirmMorph
+            label={t("Hapus semua rapat", "Delete all meetings")}
+            prompt={t(`Hapus ${formatNumber(count)} rapat?`, `Delete ${formatNumber(count)} meetings?`)}
+            confirmLabel={t("Tahan untuk menghapus", "Hold to delete")}
+            confirmMode="hold"
+            onConfirm={() => deleteEverything()}
+          />
+        </div>
+      ) : null}
+    </Section>
   );
 }

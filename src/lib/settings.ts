@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { Lang } from "./types";
+import type { DetailLevel, Lang } from "./types";
 
 export interface Settings {
   /** Claude API key. Kept in this browser only and sent only to api.anthropic.com. */
@@ -7,7 +7,17 @@ export interface Settings {
   model: string;
   /** ElevenLabs API key for turning recorded audio into text. Optional. */
   elevenLabsKey: string;
+  /** Language the minutes are written in. */
   language: Lang;
+  /** Language of the buttons and explanations. */
+  uiLanguage: Lang;
+  theme: ThemeChoice;
+  /** Color theme, one of PALETTES in appearance.ts. */
+  palette: string;
+  /** Size of the text in minutes and transcripts. */
+  readingSize: ReadingSize;
+  /** How thorough the minutes are. */
+  detail: DetailLevel;
   organization: string;
   notetaker: string;
   /** Address of the Notula engine. Empty means "find it automatically". */
@@ -26,24 +36,19 @@ export interface Settings {
   makeVisuals: boolean;
 }
 
-export const ENGINE_MODEL_OPTIONS = [
-  { value: "default", label: "Bawaan Claude Code" },
-  { value: "sonnet", label: "Sonnet (lebih hemat kuota)" },
-  { value: "opus", label: "Opus (paling teliti)" },
-  { value: "haiku", label: "Haiku (paling cepat)" },
-];
-
-export const MODEL_OPTIONS = [
-  { value: "claude-opus-5-5", label: "Claude Opus 5.5 (paling teliti)" },
-  { value: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (seimbang)" },
-  { value: "claude-haiku-5-5", label: "Claude Haiku 5.5 (paling hemat)" },
-];
+export type ThemeChoice = "system" | "light" | "dark";
+export type ReadingSize = "normal" | "large" | "xlarge";
 
 const DEFAULTS: Settings = {
   anthropicKey: "",
   model: "claude-opus-5-5",
   elevenLabsKey: "",
   language: "id",
+  uiLanguage: "id",
+  theme: "system",
+  palette: "blue",
+  readingSize: "normal",
+  detail: "full",
   organization: "",
   notetaker: "",
   engineUrl: "",
@@ -98,6 +103,9 @@ function subscribe(listener: () => void) {
     window.removeEventListener("storage", onStorage);
   };
 }
+
+/** Runs `listener` after every change, from this tab or another one. */
+export const onSettingsChange = (listener: () => void) => subscribe(listener);
 
 export function useSettings(): Settings {
   return useSyncExternalStore(subscribe, read, () => DEFAULTS);

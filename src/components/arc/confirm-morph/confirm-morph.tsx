@@ -7,6 +7,7 @@ import type { AnimationPlaybackControls, MotionValue, Transition, Variants } fro
 import { CircleAlert, LoaderCircle } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./confirm-morph.module.css";
+import { t } from "@/lib/i18n";
 
 /** Where the control is in its life: resting, asking, working, finished, or failed. */
 export type ConfirmMorphState = "idle" | "confirming" | "pending" | "done" | "error";
@@ -172,8 +173,8 @@ function Seconds({ value, reduced }: { value: number; reduced: boolean }) {
 }
 
 export function ConfirmMorph({
-  label, icon, prompt, confirmLabel = "Hapus", cancelLabel = "Batal", pendingLabel = "Menghapus", doneLabel = "Terhapus", errorLabel = "Gagal",
-  retryLabel = "Coba lagi", undoLabel = "Urungkan", undoingLabel = "Memulihkan", tone = "danger", confirmMode = "press", holdDuration = 1000, countdown = 3, countdownLabel,
+  label, icon, prompt, confirmLabel = t("Hapus", "Delete"), cancelLabel = t("Batal", "Cancel"), pendingLabel = t("Menghapus", "Deleting"), doneLabel = t("Terhapus", "Deleted"), errorLabel = t("Gagal", "Failed"),
+  retryLabel = t("Coba lagi", "Try again"), undoLabel = t("Urungkan", "Undo"), undoingLabel = t("Memulihkan", "Restoring"), tone = "danger", confirmMode = "press", holdDuration = 1000, countdown = 3, countdownLabel,
   onConfirm, onUndo, onCancel, state: stateProp, defaultState = "idle", onStateChange, confirmTimeout = 6000, resultTimeout = 5000, cancelOnOutsidePress = true,
   disabled = false, className, ref,
 }: ConfirmMorphProps) {

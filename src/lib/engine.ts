@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { getSettings } from "./settings";
 import type { Lang } from "./types";
+import { t, uiLang } from "./i18n";
 
 /**
  * The Notula engine is a small server on the computer that owns the Claude subscription.
@@ -171,11 +172,30 @@ async function* readLines(response: Response): AsyncGenerator<Record<string, unk
   if (buffer.trim()) yield JSON.parse(buffer) as Record<string, unknown>;
 }
 
+/** The engine words its errors in Indonesian. With the interface in English, known ones are reworded by their code. */
+const ENGLISH_ERRORS: Record<string, string> = {
+  claude_missing: "Claude Code is not installed on the engine's computer.",
+  not_logged_in: "Claude Code is not signed in. Open Terminal, run `claude`, then type /login.",
+  rate_limited: "Your Claude subscription has reached its usage limit. Try again once it resets.",
+  no_output: "Claude did not return complete minutes. Try again.",
+  timeout: "Claude did not answer within 20 minutes. Try again.",
+  whisper_missing: "whisper.cpp is not installed on the engine's computer. Run: brew install whisper-cpp",
+  model_missing: "The Whisper model has not been downloaded yet.",
+  ffmpeg_missing: "ffmpeg is not installed on the engine's computer, so this file cannot be read. Run: brew install ffmpeg",
+  too_large: "The file is too large.",
+};
+
+function engineFailure(event: Record<string, unknown>, fallback: string): EngineError {
+  const code = String(event.code ?? "failed");
+  const message = uiLang() === "en" ? (ENGLISH_ERRORS[code] ?? fallback) : String(event.message ?? fallback);
+  return new EngineError(message, code);
+}
+
 async function failure(response: Response): Promise<EngineError> {
-  let message = `Mesin Notula menolak permintaan (${response.status}).`;
+  let message = t(`Mesin Notula menolak permintaan (${response.status}).`, `The Notula engine refused the request (${response.status}).`);
   try {
     const body = (await response.json()) as { error?: string };
-    if (body.error) message = body.error;
+    if (body.error && uiLang() === "id") message = body.error;
   } catch {
     // Not JSON. The status code is enough.
   }
@@ -185,7 +205,7 @@ async function failure(response: Response): Promise<EngineError> {
 function unreachable(cause: unknown): never {
   if (cause instanceof DOMException && cause.name === "AbortError") throw cause;
   if (cause instanceof EngineError) throw cause;
-  throw new EngineError("Mesin Notula tidak bisa dihubungi. Pastikan mesin sedang berjalan di komputer.", "offline");
+  throw new EngineError(t("Mesin Notula tidak bisa dihubungi. Pastikan mesin sedang berjalan di komputer.", "The Notula engine cannot be reached. Make sure it is running on your computer."), "offline");
 }
 
 export interface EngineSegment {
@@ -206,7 +226,7 @@ export interface TranscribeOptions {
 
 export async function engineTranscribe(audio: Blob, options: TranscribeOptions): Promise<{ segments: EngineSegment[]; durationSec: number }> {
   const engine = getEngine();
-  if (engine.state !== "ready") throw new EngineError("Mesin Notula belum terhubung.", "offline");
+  if (engine.state !== "ready") throw new EngineError(t("Mesin Notula belum terhubung.", "The Notula engine is not connected."), "offline");
   const query = new URLSearchParams({ lang: options.language });
   if (options.wav16k) query.set("format", "wav16k");
   try {
@@ -223,10 +243,10 @@ export async function engineTranscribe(audio: Blob, options: TranscribeOptions):
     if (!response.ok) throw await failure(response);
     for await (const event of readLines(response)) {
       if (event.type === "progress") options.onProgress?.({ stage: event.stage as "convert" | "transcribe", percent: Number(event.percent) || 0 });
-      else if (event.type === "error") throw new EngineError(String(event.message ?? "Transkripsi gagal."), String(event.code ?? "failed"));
+      else if (event.type === "error") throw engineFailure(event, t("Transkripsi gagal.", "Transcription failed."));
       else if (event.type === "result") return { segments: (event.segments as EngineSegment[]) ?? [], durationSec: Number(event.durationSec) || 0 };
     }
-    throw new EngineError("Mesin berhenti sebelum transkripsi selesai.");
+    throw new EngineError(t("Mesin berhenti sebelum transkripsi selesai.", "The engine stopped before the transcription finished."));
   } catch (cause) {
     unreachable(cause);
   }
@@ -247,7 +267,7 @@ export interface ClaudeRequest {
 /** One structured answer from Claude, through Claude Code on the engine's computer. */
 export async function engineClaude(request: ClaudeRequest): Promise<{ output: unknown; model: string }> {
   const engine = getEngine();
-  if (engine.state !== "ready") throw new EngineError("Mesin Notula belum terhubung.", "offline");
+  if (engine.state !== "ready") throw new EngineError(t("Mesin Notula belum terhubung.", "The Notula engine is not connected."), "offline");
   try {
     const response = await fetch(`${engine.base}/api/claude`, {
       method: "POST",
@@ -258,26 +278,34 @@ export async function engineClaude(request: ClaudeRequest): Promise<{ output: un
     if (!response.ok) throw await failure(response);
     for await (const event of readLines(response)) {
       if (event.type === "progress") request.onProgress?.(Number(event.chars) || 0);
-      else if (event.type === "error") throw new EngineError(String(event.message ?? "Claude gagal menjawab."), String(event.code ?? "failed"));
+      else if (event.type === "error") throw engineFailure(event, t("Claude gagal menjawab.", "Claude could not answer."));
       else if (event.type === "result") {
         if (event.usage) set({ ...info, usage: event.usage as EngineUsage });
         return { output: event.output, model: String(event.model ?? "") };
       }
     }
-    throw new EngineError("Mesin berhenti sebelum Claude selesai menjawab.");
+    throw new EngineError(t("Mesin berhenti sebelum Claude selesai menjawab.", "The engine stopped before Claude finished answering."));
   } catch (cause) {
     unreachable(cause);
   }
 }
 
+export interface Pairing {
+  enabled: boolean;
+  code: string;
+  urls: string[];
+  /** Whether devices away from home can get through right now. Engines before 0.2 do not say. */
+  tailscale?: "off" | "missing" | "stopped" | "running";
+}
+
 /** Pairing details for phones and tablets. Only the engine's own computer can read them. */
-export async function enginePairing(): Promise<{ enabled: boolean; code: string; urls: string[] } | null> {
+export async function enginePairing(): Promise<Pairing | null> {
   const engine = getEngine();
   if (engine.state !== "ready") return null;
   try {
-    const response = await fetch(`${engine.base}/api/pairing`, { headers: authHeaders(), signal: AbortSignal.timeout(3000) });
+    const response = await fetch(`${engine.base}/api/pairing`, { headers: authHeaders(), signal: AbortSignal.timeout(12_000) });
     if (!response.ok) return null;
-    return (await response.json()) as { enabled: boolean; code: string; urls: string[] };
+    return (await response.json()) as Pairing;
   } catch {
     return null;
   }

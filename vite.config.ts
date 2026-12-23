@@ -11,6 +11,8 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      // src/lib/update.ts registers the worker itself, so a new version never cuts off a recording.
+      injectRegister: null,
       includeAssets: ["favicon.svg", "apple-touch-icon.png"],
       manifest: {
         name: "Notula by YMD: notulen rapat",
@@ -23,7 +25,7 @@ export default defineConfig({
         display: "standalone",
         orientation: "any",
         background_color: "#ffffff",
-        theme_color: "#0f4c81",
+        theme_color: "#ffffff",
         icons: [
           { src: "pwa-192.png", sizes: "192x192", type: "image/png" },
           { src: "pwa-512.png", sizes: "512x512", type: "image/png" },

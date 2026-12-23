@@ -5,6 +5,7 @@ import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useRedu
 import { Check } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./progress.module.css";
+import { t } from "@/lib/i18n";
 
 export interface ProgressProps extends Omit<React.HTMLAttributes<HTMLDivElement>, "children"> {
   value?: number;
@@ -44,7 +45,7 @@ export function Progress({ value = 0, max = 100, label, showValue = false, class
   }, [percentage, progress, reduce]);
   const enter: Transition = reduce ? { duration: motionTokens.duration.instant } : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] };
   const classes = [styles.progress, className].filter(Boolean).join(" ");
-  return <div {...props} className={classes} data-complete={complete ? "" : undefined} role="progressbar" aria-label={label ?? "Kemajuan"} aria-valuemin={0} aria-valuemax={safeMax} aria-valuenow={safeValue} aria-valuetext={`${percentage}%`}>
+  return <div {...props} className={classes} data-complete={complete ? "" : undefined} role="progressbar" aria-label={label ?? t("Kemajuan", "Progress")} aria-valuemin={0} aria-valuemax={safeMax} aria-valuenow={safeValue} aria-valuetext={`${percentage}%`}>
     {(label || showValue) ? <div className={styles.meta}>
       {label ? <span className={styles.label}><AnimatePresence mode="popLayout" initial={false}><Swap key={label} className={styles.line} initial={reduce ? { opacity: 0 } : textIn} animate={shown} exit={reduce ? fadeOut : textOut} transition={enter}>{label}</Swap></AnimatePresence></span> : <span />}
       {showValue ? <span className={styles.value}>

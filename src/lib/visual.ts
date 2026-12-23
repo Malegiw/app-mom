@@ -1,7 +1,8 @@
 import { APP_CREDIT, BRAND, hex } from "./brand";
 import { formatDate, formatDuration, formatTimeRange } from "./format";
 import { canvasToBlob } from "./images";
-import { PLATFORM_LABEL, type Meeting } from "./types";
+import { platformLabel, titleOf } from "./i18n";
+import type { Lang, Meeting } from "./types";
 
 /**
  * Draws the one-page visual summary: headline numbers, the flow of the discussion, and follow-ups
@@ -57,7 +58,8 @@ export function hasVisualContent(meeting: Meeting): boolean {
   return !!minutes && (minutes.discussion.length > 0 || minutes.actionItems.length > 0 || minutes.decisions.length > 0);
 }
 
-export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): void {
+export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting, lang: Lang = "id"): void {
+  const L = (id: string, en: string) => (lang === "en" ? en : id);
   const minutes = meeting.minutes;
   canvas.width = VISUAL_WIDTH;
   canvas.height = VISUAL_HEIGHT;
@@ -79,23 +81,23 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = "#c9dcee";
   font(ctx, 24, 400);
-  ctx.fillText("Ringkasan rapat", PAD, 62);
+  ctx.fillText(L("Ringkasan rapat", "Meeting summary"), PAD, 62);
   ctx.fillStyle = hex(BRAND.white);
   font(ctx, 46, 500, DISPLAY);
-  const titleLines = wrap(ctx, meeting.title, W - PAD * 2, 1);
+  const titleLines = wrap(ctx, titleOf(meeting, lang), W - PAD * 2, 1);
   ctx.fillText(titleLines[0] ?? "", PAD, 118);
   ctx.fillStyle = "#c9dcee";
   font(ctx, 24, 400);
-  const sub = [formatDate(meeting.date), formatTimeRange(meeting), PLATFORM_LABEL[meeting.platform]].filter(Boolean).join("   |   ");
+  const sub = [formatDate(meeting.date, true, lang), formatTimeRange(meeting, lang), platformLabel(meeting.platform, lang)].filter(Boolean).join("   |   ");
   ctx.fillText(sub, PAD, 160);
 
   // Headline numbers.
   const present = meeting.attendees.filter((a) => a.name.trim() && a.present).length;
   const stats: [string, string][] = [
-    [meeting.durationSec > 0 ? formatDuration(meeting.durationSec) : "-", "Durasi"],
-    [String(present), "Peserta hadir"],
-    [String(minutes.decisions.length), "Keputusan"],
-    [String(minutes.actionItems.length), "Tindak lanjut"],
+    [meeting.durationSec > 0 ? formatDuration(meeting.durationSec, lang) : "-", L("Durasi", "Duration")],
+    [String(present), L("Peserta hadir", "Present")],
+    [String(minutes.decisions.length), L("Keputusan", "Decisions")],
+    [String(minutes.actionItems.length), L("Tindak lanjut", "Follow-ups")],
   ];
   const statTop = 232;
   const statH = 126;
@@ -124,8 +126,8 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
 
   ctx.fillStyle = hex(BRAND.ink);
   font(ctx, 28, 500, DISPLAY);
-  ctx.fillText("Alur pembahasan", PAD, colTop + 8);
-  ctx.fillText(minutes.actionItems.length > 0 ? "Tindak lanjut per penanggung jawab" : "Keputusan utama", rightX, colTop + 8);
+  ctx.fillText(L("Alur pembahasan", "Flow of the discussion"), PAD, colTop + 8);
+  ctx.fillText(minutes.actionItems.length > 0 ? L("Tindak lanjut per penanggung jawab", "Follow-ups by owner") : L("Keputusan utama", "Main decisions"), rightX, colTop + 8);
 
   // Left: numbered flow.
   const flow = [
@@ -170,12 +172,12 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
     ctx.fill();
     ctx.fillStyle = hex(BRAND.textSecondary);
     font(ctx, 24, 400);
-    ctx.fillText(`dan ${hiddenFlow} pembahasan lain`, PAD + 64, cy + 8);
+    ctx.fillText(L(`dan ${hiddenFlow} pembahasan lain`, `and ${hiddenFlow} more`), PAD + 64, cy + 8);
   }
   if (flow.length === 0) {
     ctx.fillStyle = hex(BRAND.textMuted);
     font(ctx, 24, 400);
-    ctx.fillText("Belum ada pembahasan yang dicatat.", PAD, flowTop + 40);
+    ctx.fillText(L("Belum ada pembahasan yang dicatat.", "No discussion recorded yet."), PAD, flowTop + 40);
   }
 
   // Right: bars per owner, or the top decisions when there are no follow-ups.
@@ -183,14 +185,14 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
   if (minutes.actionItems.length > 0) {
     const counts = new Map<string, number>();
     for (const item of minutes.actionItems) {
-      const owner = item.owner.trim() || "Belum ditentukan";
+      const owner = item.owner.trim() || L("Belum ditentukan", "Not assigned");
       counts.set(owner, (counts.get(owner) ?? 0) + 1);
     }
     const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
     const maxOwners = 6;
     const owners = sorted.slice(0, sorted.length > maxOwners ? maxOwners - 1 : maxOwners);
     const rest = sorted.slice(owners.length).reduce((sum, [, count]) => sum + count, 0);
-    if (rest > 0) owners.push(["Lainnya", rest]);
+    if (rest > 0) owners.push([L("Lainnya", "Others"), rest]);
     const peak = Math.max(...owners.map(([, count]) => count));
     const barRow = Math.min(70, (colBottom - listTop) / owners.length);
     const barMax = rightW - 64;
@@ -222,7 +224,7 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
     if (decisions.length === 0) {
       ctx.fillStyle = hex(BRAND.textMuted);
       font(ctx, 24, 400);
-      ctx.fillText("Belum ada keputusan yang dicatat.", rightX, listTop + 40);
+      ctx.fillText(L("Belum ada keputusan yang dicatat.", "No decisions recorded yet."), rightX, listTop + 40);
     }
   }
 
@@ -231,7 +233,7 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
   ctx.fillRect(PAD, H - 58, W - PAD * 2, 2);
   ctx.fillStyle = hex(BRAND.textMuted);
   font(ctx, 20, 400);
-  const credit = `Dibuat dengan ${APP_CREDIT}`;
+  const credit = `${L("Dibuat dengan", "Made with")} ${APP_CREDIT}`;
   ctx.fillText(credit, PAD, H - 24);
   // The topic takes whatever room the credit leaves, so the two never run into each other.
   const creditWidth = ctx.measureText(credit).width;
@@ -242,13 +244,13 @@ export function drawVisualSummary(canvas: HTMLCanvasElement, meeting: Meeting): 
   }
 }
 
-export async function renderVisualSummary(meeting: Meeting): Promise<Blob | null> {
+export async function renderVisualSummary(meeting: Meeting, lang: Lang = "id"): Promise<Blob | null> {
   if (!hasVisualContent(meeting)) return null;
   // Wait for the web fonts so the picture does not fall back to a system face.
   if (typeof document !== "undefined" && document.fonts?.ready) {
     await Promise.race([document.fonts.ready, new Promise((resolve) => setTimeout(resolve, 1500))]);
   }
   const canvas = document.createElement("canvas");
-  drawVisualSummary(canvas, meeting);
+  drawVisualSummary(canvas, meeting, lang);
   return canvasToBlob(canvas, "image/png");
 }

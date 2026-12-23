@@ -7,6 +7,7 @@ import { AnimatePresence, animate, motion, useIsPresent, useMotionTemplate, useM
 import type { HTMLMotionProps, TargetAndTransition, Transition } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./file-dropzone.module.css";
+import { t } from "@/lib/i18n";
 
 export type FileDropzoneStatus = "uploading" | "uploaded" | "failed";
 /** One row in the file list. A row without a status is a plain selection. */
@@ -171,9 +172,9 @@ function FileRow({ item, reduce, delay, fresh, canRetry, onRemove, onRetry, remo
           <span>{formatFileSize(item.size)}</span>
           {phase && <><span className={styles.dot} aria-hidden="true">·</span><span className={styles.phase}><AnimatePresence mode="popLayout" initial={false}>
             <Swap key={phase} className={`${styles.state} ${phase === "uploaded" ? styles.uploaded : phase === "failed" ? styles.failed : ""}`} initial={reduce ? { opacity: 0 } : textIn} animate={shown} exit={reduce ? { opacity: 0, transition: fade } : textOut} transition={reduce ? fade : enter}>
-              {phase === "uploading" ? <span>Uploading <motion.span className={styles.percent}>{percent}</motion.span></span>
-                : phase === "uploaded" ? <><DrawnCheck reduce={reduce} /><span>Selesai</span></>
-                : <><CircleAlert className={styles.stateIcon} size={14} strokeWidth={2.25} aria-hidden="true" /><span className={styles.reason} title={item.error}><span className={styles.srOnly}>Gagal: </span>{item.error || "Berkas gagal diproses"}</span></>}
+              {phase === "uploading" ? <span>{t("Mengunggah", "Uploading")} <motion.span className={styles.percent}>{percent}</motion.span></span>
+                : phase === "uploaded" ? <><DrawnCheck reduce={reduce} /><span>{t("Selesai", "Done")}</span></>
+                : <><CircleAlert className={styles.stateIcon} size={14} strokeWidth={2.25} aria-hidden="true" /><span className={styles.reason} title={item.error}><span className={styles.srOnly}>{t("Gagal: ", "Failed: ")}</span>{item.error || t("Berkas gagal diproses", "The file could not be processed")}</span></>}
             </Swap>
           </AnimatePresence></span></>}
         </span>
@@ -190,16 +191,16 @@ function FileRow({ item, reduce, delay, fresh, canRetry, onRemove, onRetry, remo
           exit={reduce ? { opacity: 0, transition: fade } : { width: 0, opacity: 0, transition: { width: collapse, opacity: { duration: motionTokens.duration.instant } } }}
           transition={reduce ? fade : { width: motionTokens.spring.smooth, opacity: enter }}>
           <motion.span className={styles.retryInner} initial={reduce ? false : { scale: .8, filter: `blur(${motionTokens.blur.subtle}px)` }} animate={{ scale: 1, filter: "blur(0px)" }} transition={reduce ? instant : motionTokens.spring.snappy}>
-            <button type="button" className={styles.retry} onClick={onRetry} aria-label={`Coba lagi ${item.name}`} title="Coba lagi"><RotateCw size={14} strokeWidth={2} aria-hidden="true" /><span className={styles.retryLabel}>Coba lagi</span></button>
+            <button type="button" className={styles.retry} onClick={onRetry} aria-label={`${t("Coba lagi", "Try again")} ${item.name}`} title={t("Coba lagi", "Try again")}><RotateCw size={14} strokeWidth={2} aria-hidden="true" /><span className={styles.retryLabel}>{t("Coba lagi", "Try again")}</span></button>
           </motion.span>
         </motion.span>}</AnimatePresence>
-        <button ref={removeRef} type="button" className={styles.remove} onClick={onRemove} aria-label={`Hapus ${item.name}`} title="Remove"><X size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+        <button ref={removeRef} type="button" className={styles.remove} onClick={onRemove} aria-label={`${t("Hapus", "Remove")} ${item.name}`} title={t("Hapus", "Remove")}><X size={16} strokeWidth={1.75} aria-hidden="true" /></button>
       </span>
     </motion.div>
   </motion.li>;
 }
 
-export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesChange, label = "Tambah berkas", description = "Letakkan berkas di sini atau pilih dari perangkat", defaultItems, onUpload, maxSize, listPlacement = "below", note, dropLabel, compactAt }: FileDropzoneProps) {
+export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesChange, label = t("Tambah berkas", "Add files"), description = t("Letakkan berkas di sini atau pilih dari perangkat", "Drop files here or choose them from your device"), defaultItems, onUpload, maxSize, listPlacement = "below", note, dropLabel, compactAt }: FileDropzoneProps) {
   const [items, setItems] = useState<FileDropzoneItem[]>(() => defaultItems ?? []);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
@@ -294,7 +295,7 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
       setAnnouncement(`${item.name} uploaded`);
     }, (reason: unknown) => {
       if (controller.signal.aborted) return;
-      const message = reason instanceof Error && reason.message ? reason.message : "Berkas gagal diproses";
+      const message = reason instanceof Error && reason.message ? reason.message : t("Berkas gagal diproses", "The file could not be processed");
       patch(item.id, current => ({ ...current, status: "failed", error: message, retryable: true }));
       setAnnouncement(`${item.name} failed. ${message}`);
     }).finally(() => { if (controllers.current.get(item.id) === controller) controllers.current.delete(item.id); });
@@ -313,11 +314,11 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
       const id = `${file.name}-${file.size}-${file.lastModified}-${nextId.current++}`;
       const preview = file.type.startsWith("image/") && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : undefined;
       if (preview) ownedPreviews.current.set(id, preview);
-      return { id, name: file.name, size: file.size, file, preview, status: tooLarge ? "failed" : onUpload ? "uploading" : undefined, progress: 0, error: tooLarge ? `Berkas lebih besar dari ${formatFileSize(maxSize)}` : undefined, retryable: !tooLarge };
+      return { id, name: file.name, size: file.size, file, preview, status: tooLarge ? "failed" : onUpload ? "uploading" : undefined, progress: 0, error: tooLarge ? t(`Berkas lebih besar dari ${formatFileSize(maxSize)}`, `The file is larger than ${formatFileSize(maxSize)}`) : undefined, retryable: !tooLarge };
     });
     const rejected = matching.length !== list.length;
     const overflow = fresh.length > added.length;
-    setError(rejected ? (list.length - matching.length === 1 && list.length === 1 ? `Jenis berkas ${list[0]!.name} tidak didukung.` : "Sebagian berkas tidak ditambahkan karena jenisnya tidak didukung.") : overflow ? `Paling banyak ${maxFiles} berkas sekaligus.` : "");
+    setError(rejected ? (list.length - matching.length === 1 && list.length === 1 ? t(`Jenis berkas ${list[0]!.name} tidak didukung.`, `${list[0]!.name} is not a supported type of file.`) : t("Sebagian berkas tidak ditambahkan karena jenisnya tidak didukung.", "Some files were left out because their type is not supported.")) : overflow ? t(`Paling banyak ${maxFiles} berkas sekaligus.`, `${maxFiles} files at most at a time.`) : "");
     if (rejected || overflow) shakeZone();
     if (!added.length) return;
     if (!multiple) { controllers.current.forEach(controller => controller.abort()); controllers.current.clear(); }
@@ -393,14 +394,14 @@ export function FileDropzone({ accept, multiple = true, maxFiles = 5, onFilesCha
   }, [pasteArmed]);
 
   const carriesFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
-  const dropCopy = dropLabel ?? "Lepas untuk menambahkan";
-  const noteCopy = note ?? (accept ? `Jenis berkas: ${accept}` : `Paling banyak ${maxFiles} berkas`);
+  const dropCopy = dropLabel ?? t("Lepas untuk menambahkan", "Release to add");
+  const noteCopy = note ?? (accept ? `${t("Jenis berkas", "File types")}: ${accept}` : t(`Paling banyak ${maxFiles} berkas`, `${maxFiles} files at most`));
   // Slots open and fold their own height, so the prompt changes shape on a spring instead of in one frame.
   const slot = { initial: reduce ? { opacity: 0 } : { height: 0, opacity: 0 }, animate: { height: "auto", opacity: 1 }, exit: reduce ? { opacity: 0, transition: fade } : { height: 0, opacity: 0, transition: { height: collapse, opacity: exitFast } }, transition: reduce ? fade : { height: motionTokens.spring.smooth, opacity: enter } };
   const rowsInside = inside && items.length > 0;
 
   // The list's own padding opens with the first row, so the gap under the target never appears in one frame.
-  const list = <motion.ul className={styles.list} aria-label="Berkas" aria-hidden={items.length ? undefined : true} onKeyDown={moveFocus} initial={false}
+  const list = <motion.ul className={styles.list} aria-label={t("Berkas", "Files")} aria-hidden={items.length ? undefined : true} onKeyDown={moveFocus} initial={false}
     animate={{ paddingTop: items.length && !inside ? 4 : 0, paddingBottom: items.length && inside ? 12 : 0 }} transition={reduce ? instant : motionTokens.spring.smooth}>
     <AnimatePresence initial={false}>{items.map((item, index) => <FileRow key={item.id} item={item} reduce={reduce} delay={reduce ? 0 : Math.min(Math.max(0, index - batchStart), 7) * motionTokens.stagger.item * 1.6} fresh={freshIds.has(item.id)} canRetry={!!onUpload}
       onRemove={() => removeItem(item)} onRetry={() => retryItem(item)} removeRef={node => { if (node) removeRefs.current.set(item.id, node); else removeRefs.current.delete(item.id); }} />)}</AnimatePresence>

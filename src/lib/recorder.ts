@@ -1,5 +1,6 @@
 import { tapPcm } from "./liveAudio";
 import { isNative } from "./native";
+import { t } from "./i18n";
 
 /**
  * Audio capture.
@@ -18,6 +19,8 @@ export interface RecordingOptions {
   onEnded?: () => void;
   /** True while earlier samples are still being worked through. Lets a source hold back. */
   busy?: () => boolean;
+  /** Receives the encoded recording piece by piece while it is being made, for safekeeping. */
+  onPiece?: (piece: Blob, seconds: number, mime: string) => void;
 }
 
 export interface RecordingSession {
@@ -40,7 +43,12 @@ export interface RecordingSession {
   drain?: () => Promise<void>;
   /** Frees the source's own copy once the recording is saved. */
   release?: () => Promise<void>;
+  /** Called when the page is on screen again, to restart sound the browser had put on hold. */
+  revive?: () => void;
 }
+
+/** Encoded sound is handed over for safekeeping once this many seconds have gathered. */
+const PIECE_SECONDS = 5;
 
 export const canRecord = () =>
   isNative() ||
@@ -57,12 +65,12 @@ function pickMime(): string {
 export function describeCaptureError(error: unknown): string {
   const name = error instanceof DOMException ? error.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") {
-    return "Izin ditolak. Izinkan mikrofon (dan berbagi layar bila mendengarkan rapat online) untuk situs ini, lalu coba lagi.";
+    return t("Izin ditolak. Izinkan mikrofon (dan berbagi layar bila mendengarkan rapat online) untuk situs ini, lalu coba lagi.", "Permission was refused. Allow the microphone (and screen sharing, for online meetings) for this site, then try again.");
   }
-  if (name === "NotFoundError" || name === "OverconstrainedError") return "Mikrofon tidak ditemukan di perangkat ini.";
-  if (name === "NotReadableError") return "Mikrofon sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu coba lagi.";
+  if (name === "NotFoundError" || name === "OverconstrainedError") return t("Mikrofon tidak ditemukan di perangkat ini.", "No microphone was found on this device.");
+  if (name === "NotReadableError") return t("Mikrofon sedang dipakai aplikasi lain. Tutup aplikasi itu, lalu coba lagi.", "Another app is using the microphone. Close it, then try again.");
   if (error instanceof Error && error.message) return error.message;
-  return "Perekaman tidak bisa dimulai di perangkat ini.";
+  return t("Perekaman tidak bisa dimulai di perangkat ini.", "Recording could not start on this device.");
 }
 
 /** Asks the browser for the sound of a tab, window, or screen. */
@@ -79,19 +87,20 @@ async function captureSharedAudio(): Promise<MediaStream> {
   const display = await navigator.mediaDevices.getDisplayMedia(options);
   if (display.getAudioTracks().length === 0) {
     display.getTracks().forEach((track) => track.stop());
-    throw new Error('Suaranya tidak ikut dibagikan. Ulangi, lalu nyalakan "Bagikan audio" pada dialog berbagi. Untuk aplikasi Teams atau Zoom, pilih Seluruh layar.');
+    throw new Error(t('Suaranya tidak ikut dibagikan. Ulangi, lalu nyalakan "Bagikan audio" pada dialog berbagi. Untuk aplikasi Teams atau Zoom, pilih Seluruh layar.', 'The sound was not shared. Try again and turn on "Share audio" in the sharing dialog. For the Teams or Zoom app, choose Entire screen.'));
   }
   return display;
 }
 
 export async function startRecording(source: AudioSource, options: RecordingOptions = {}): Promise<RecordingSession> {
-  if (!canRecord()) throw new Error("Browser ini belum mendukung perekaman audio.");
+  if (!canRecord()) throw new Error(t("Browser ini belum mendukung perekaman audio.", "This browser does not support audio recording yet."));
 
   const streams: MediaStream[] = [];
   const stopAll = () => streams.forEach((stream) => stream.getTracks().forEach((track) => track.stop()));
 
   try {
     const inputs: MediaStream[] = [];
+    let microphone: MediaStreamTrack | null = null;
     if (source !== "mic") {
       const display = await captureSharedAudio();
       streams.push(display);
@@ -104,6 +113,7 @@ export async function startRecording(source: AudioSource, options: RecordingOpti
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       streams.push(mic);
+      microphone = mic.getAudioTracks()[0] ?? null;
       inputs.push(mic);
     }
 
@@ -123,11 +133,23 @@ export async function startRecording(source: AudioSource, options: RecordingOpti
 
     const mime = pickMime();
     const recorder = new MediaRecorder(destination.stream, mime ? { mimeType: mime, audioBitsPerSecond: 64_000 } : undefined);
+    const type = () => recorder.mimeType || mime || "audio/webm";
     const chunks: Blob[] = [];
+    // The audio clock only runs while sound is really being processed, so it is the honest length.
+    const startedAt = context.currentTime;
+    const seconds = () => Math.max(0, context.currentTime - startedAt);
+    let unsaved: Blob[] = [];
     recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) chunks.push(event.data);
+      if (event.data.size === 0) return;
+      chunks.push(event.data);
+      if (!options.onPiece) return;
+      unsaved.push(event.data);
+      if (unsaved.length < PIECE_SECONDS) return;
+      options.onPiece(new Blob(unsaved, { type: type() }), seconds(), type());
+      unsaved = [];
     };
     recorder.start(1000);
+    let paused = false;
 
     const samples = new Uint8Array(analyser.fftSize);
     const teardown = () => {
@@ -137,8 +159,17 @@ export async function startRecording(source: AudioSource, options: RecordingOpti
     };
 
     return {
-      mime: recorder.mimeType || mime || "audio/webm",
+      mime: type(),
       sampleRate: context.sampleRate,
+      seconds,
+      trouble: () => {
+        if (paused) return null;
+        if (context.state !== "running" || microphone?.readyState === "ended") return "interrupted";
+        return microphone?.muted ? "muted" : null;
+      },
+      revive: () => {
+        if (!paused && context.state !== "running") void context.resume().catch(() => undefined);
+      },
       level: () => {
         analyser.getByteTimeDomainData(samples);
         let peak = 0;
@@ -146,10 +177,12 @@ export async function startRecording(source: AudioSource, options: RecordingOpti
         return Math.min(1, peak / 96);
       },
       pause: () => {
+        paused = true;
         if (recorder.state === "recording") recorder.pause();
         void context.suspend();
       },
       resume: () => {
+        paused = false;
         void context.resume();
         if (recorder.state === "paused") recorder.resume();
       },
@@ -157,7 +190,7 @@ export async function startRecording(source: AudioSource, options: RecordingOpti
         new Promise<Blob>((resolve) => {
           const finish = () => {
             teardown();
-            resolve(new Blob(chunks, { type: recorder.mimeType || mime || "audio/webm" }));
+            resolve(new Blob(chunks, { type: type() }));
           };
           if (recorder.state === "inactive") {
             finish();

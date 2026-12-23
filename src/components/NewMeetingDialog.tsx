@@ -7,10 +7,12 @@ import SegmentedControl from "@/components/arc/segmented-control/segmented-contr
 import { Select } from "@/components/arc/select/select";
 import { createMeeting } from "@/lib/db";
 import { nowHHMM, todayISO } from "@/lib/format";
+import { PLATFORM_IDS, platformLabel, t } from "@/lib/i18n";
 import { getSettings } from "@/lib/settings";
-import { PLATFORM_LABEL, type Lang, type Platform } from "@/lib/types";
+import type { Lang, Platform } from "@/lib/types";
 
-export const PLATFORM_OPTIONS = (Object.keys(PLATFORM_LABEL) as Platform[]).map((value) => ({ value, label: PLATFORM_LABEL[value] }));
+export const platformOptions = () => PLATFORM_IDS.map((value) => ({ value, label: platformLabel(value) }));
+/** Each language is written in itself, so it can be found by someone who does not read the other. */
 export const LANGUAGE_OPTIONS = [
   { value: "id", label: "Indonesia" },
   { value: "en", label: "English" },
@@ -19,7 +21,7 @@ export const LANGUAGE_OPTIONS = [
 export function NewMeetingDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Rapat baru" description="Isi seperlunya. Semua bisa diubah nanti.">
+      <DialogContent title={t("Rapat baru", "New meeting")} description={t("Isi seperlunya. Semua bisa diubah nanti.", "Fill in what you need. Everything can be changed later.")}>
         {/* Mounted only while open, so every new meeting starts from today's date and the current time. */}
         <NewMeetingForm onDone={() => onOpenChange(false)} />
       </DialogContent>
@@ -50,22 +52,28 @@ function NewMeetingForm({ onDone }: { onDone: () => void }) {
 
   return (
     <form className="stack" onSubmit={submit}>
-      <Input label="Judul rapat" placeholder="Contoh: Rapat koordinasi mingguan" value={title} onChange={(event) => setTitle(event.target.value)} autoFocus />
-      <Select label="Pelaksanaan" options={PLATFORM_OPTIONS} value={platform} onValueChange={(value) => setPlatform(value as Platform)} />
+      <Input
+        label={t("Judul rapat", "Meeting title")}
+        placeholder={t("Contoh: Rapat koordinasi mingguan", "Example: Weekly coordination")}
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        autoFocus
+      />
+      <Select label={t("Pelaksanaan", "Held")} options={platformOptions()} value={platform} onValueChange={(value) => setPlatform(value as Platform)} />
       <div className="fieldGrid">
-        <Input label="Tanggal" type="date" value={date} onChange={(event) => setDate(event.target.value)} />
-        <Input label="Waktu mulai" type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
+        <Input label={t("Tanggal", "Date")} type="date" value={date} onChange={(event) => setDate(event.target.value)} />
+        <Input label={t("Waktu mulai", "Start time")} type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} />
       </div>
       <div className="labeled">
-        <span id="new-language">Bahasa yang dipakai di rapat</span>
-        <SegmentedControl label="Bahasa yang dipakai di rapat" options={LANGUAGE_OPTIONS} value={language} onValueChange={(value) => setLanguage(value as Lang)} fullWidth />
+        <span>{t("Bahasa yang dipakai di rapat", "Language spoken in the meeting")}</span>
+        <SegmentedControl label={t("Bahasa yang dipakai di rapat", "Language spoken in the meeting")} options={LANGUAGE_OPTIONS} value={language} onValueChange={(value) => setLanguage(value as Lang)} fullWidth />
       </div>
       <div className="formActions">
         <Button type="button" variant="ghost" onClick={onDone}>
-          Batal
+          {t("Batal", "Cancel")}
         </Button>
-        <Button type="submit" className="tone-blue" loading={saving}>
-          Buat rapat
+        <Button type="submit" className="tone-accent" loading={saving}>
+          {t("Buat rapat", "Create meeting")}
         </Button>
       </div>
     </form>

@@ -4,6 +4,8 @@ export interface TimedText {
   text: string;
 }
 export function cleanSegments(segments: TimedText[]): TimedText[];
+export function loudness(wavPath: string): Promise<number[]>;
+export function dropUnheard(segments: TimedText[], frames: number[]): TimedText[];
 export function whisperStatus(): { ready: boolean; installed: boolean; model: boolean; ffmpeg: boolean };
 export function warmUp(): Promise<void>;
 export function transcribeFile(

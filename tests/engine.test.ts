@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanSegments } from "../engine/whisper.mjs";
+import { cleanSegments, dropUnheard } from "../engine/whisper.mjs";
 import { modelDisplayName } from "../src/lib/engine";
 import { downsample, encodeWav, LiveChunker, type AudioChunk } from "../src/lib/liveAudio";
 import { MinutesWithVisualsSchema, outputJsonSchema, systemPrompt } from "../src/lib/minutesPrompt";
@@ -108,5 +108,27 @@ describe("minutes with pictures", () => {
     expect(MinutesWithVisualsSchema.parse(base).visuals).toEqual([]);
     expect(MinutesWithVisualsSchema.parse({ ...base, visuals: "tidak ada" }).visuals).toEqual([]);
     expect(MinutesWithVisualsSchema.parse({ ...base, visuals: [{ title: "Alur", caption: "c", svg: "<svg/>" }] }).visuals).toHaveLength(1);
+  });
+});
+
+describe("text without sound", () => {
+  /** Tenths of a second at one loudness. */
+  const sound = (seconds: number, level: number) => new Array<number>(Math.round(seconds * 10)).fill(level);
+  const say = (start: number, end: number, text: string) => ({ start, end, text });
+
+  it("drops everything the model writes over a silent recording", () => {
+    expect(dropUnheard([say(0, 25, "Terima kasih."), say(25, 30, "Selamat pagi semuanya.")], sound(30, 0))).toEqual([]);
+  });
+
+  it("drops a made-up courtesy in a quiet stretch and keeps the one people said", () => {
+    const frames = [...sound(10, 0.1), ...sound(20, 0.006), ...sound(3, 0.08)];
+    const said = say(30, 32, "Terima kasih.");
+    expect(dropUnheard([say(0, 10, "Kita mulai rapat."), say(12, 28, " Terima kasih."), said], frames).map((item) => item.start)).toEqual([0, 30]);
+  });
+
+  it("keeps quiet speech, short answers, and text whose time is a little off", () => {
+    const quiet = [...sound(8, 0.006), ...sound(4, 0.0002)];
+    expect(dropUnheard([say(0, 8, "Suara dari ujung meja."), say(8.4, 10, "ya, setuju.")], quiet)).toHaveLength(2);
+    expect(dropUnheard([say(0, 1.2, "Terima kasih.")], [...sound(1, 0.03), ...sound(6, 0.002)])).toHaveLength(1);
   });
 });

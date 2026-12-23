@@ -1,5 +1,7 @@
 export type Platform = "offline" | "teams" | "zoom" | "meet" | "other";
 export type Lang = "id" | "en";
+/** How thorough the minutes are: one page, the usual, or everything of substance. */
+export type DetailLevel = "brief" | "standard" | "full";
 
 export interface Attendee {
   id: string;
@@ -36,12 +38,26 @@ export interface DiscussionItem {
   heading: string;
   summary: string;
   points: string[];
+  /** Where in the meeting this subject begins, in seconds. */
+  at?: number | null;
+  /** The same for each entry of `points`, in the same order. */
+  pointTimes?: (number | null)[];
 }
 
 export interface ActionItem {
   task: string;
   owner: string;
   due: string;
+  /** Where in the meeting it was agreed, in seconds. */
+  at?: number | null;
+  /** Ticked off by the person. */
+  done?: boolean;
+}
+
+/** Something that was raised and left unanswered. */
+export interface OpenQuestion {
+  text: string;
+  at?: number | null;
 }
 
 /** The minutes themselves: opening topic, objectives, discussion, decisions, follow-ups, and closing summary. */
@@ -51,11 +67,17 @@ export interface Minutes {
   objectives: string[];
   discussion: DiscussionItem[];
   decisions: string[];
+  /** Where in the meeting each decision was made, in the same order as `decisions`. */
+  decisionTimes?: (number | null)[];
   actionItems: ActionItem[];
+  openQuestions?: OpenQuestion[];
   summary: string;
   generatedAt: number;
   source: "ai" | "manual";
   model?: string;
+  /** Language the minutes are written in. Exported files use it for their headings. */
+  language?: Lang;
+  detail?: DetailLevel;
 }
 
 export interface Meeting {
@@ -74,6 +96,8 @@ export interface Meeting {
   segments: Segment[];
   marks?: Mark[];
   minutes: Minutes | null;
+  /** The version the current minutes replaced, so a rewrite can be taken back. */
+  previousMinutes?: Minutes;
   durationSec: number;
   language: Lang;
   createdAt: number;
@@ -98,15 +122,9 @@ export interface Asset {
   offsetSec?: number;
   /** Pictures only: true when Claude drew it for the minutes, false or absent for pictures the person added. */
   generated?: boolean;
+  /** A rescued recording whose last words have not reached the transcript yet. */
+  unread?: boolean;
 }
-
-export const PLATFORM_LABEL: Record<Platform, string> = {
-  offline: "Tatap muka",
-  teams: "Microsoft Teams",
-  zoom: "Zoom",
-  meet: "Google Meet",
-  other: "Lainnya",
-};
 
 export const uid = () =>
   typeof crypto !== "undefined" && "randomUUID" in crypto

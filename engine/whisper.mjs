@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -59,6 +59,62 @@ export function cleanSegments(segments) {
   return kept;
 }
 
+const FRAME_SEC = 0.1;
+const FRAME_BYTES = 16000 * FRAME_SEC * 2;
+
+/** Loudness of a 16 kHz mono WAV, one value from 0 to 1 for every tenth of a second. */
+export async function loudness(wavPath) {
+  const frames = [];
+  let rest = Buffer.alloc(0);
+  let inSound = false;
+  for await (const chunk of createReadStream(wavPath, { highWaterMark: 1 << 20 })) {
+    let bytes = rest.length > 0 ? Buffer.concat([rest, chunk]) : chunk;
+    if (!inSound) {
+      // ffmpeg writes a note about itself before the sound. Read as samples it would be a loud click.
+      const data = bytes.subarray(0, 4096).indexOf("data");
+      bytes = bytes.subarray(data === -1 ? 44 : data + 8);
+      inSound = true;
+    }
+    let at = 0;
+    for (; at + FRAME_BYTES <= bytes.length; at += FRAME_BYTES) {
+      let sum = 0;
+      for (let i = at; i < at + FRAME_BYTES; i += 2) sum += bytes.readInt16LE(i) ** 2;
+      frames.push(Math.sqrt(sum / (FRAME_BYTES / 2)) / 32768);
+    }
+    rest = bytes.subarray(at);
+  }
+  return frames;
+}
+
+/** Courtesies people really say, and the first thing the model makes up when nobody is speaking. */
+const COURTESY = /^\W*(terima kasih( banyak| semuanya?)?|makasih|sampai jumpa( lagi)?|thank you( very much| so much)?|thanks|bye( bye)?|you|okay|ok)\W*$/i;
+/** Below this nothing can be heard at all. */
+const INAUDIBLE = 0.001;
+/** The faintest a spoken courtesy may be, on its own and next to the rest of the recording. */
+const FAINT = 0.004;
+const FAINT_SHARE = 0.2;
+
+/**
+ * Drops text for which there is no sound. The model fills long silences with words, and a sentence
+ * nobody said has no place in the minutes. Anything that might have been spoken stays.
+ */
+export function dropUnheard(segments, frames) {
+  if (frames.length === 0) return segments;
+  // As loud as the recording gets for at least three seconds: the people talking.
+  const speech = [...frames].sort((a, b) => b - a)[Math.min(frames.length - 1, 30)];
+  const loudFrames = (segment, level, margin) => {
+    const from = Math.max(0, Math.floor((segment.start - margin) / FRAME_SEC));
+    const to = Math.min(frames.length, Math.ceil((segment.end + margin) / FRAME_SEC));
+    return frames.slice(from, to).filter((value) => value >= level).length;
+  };
+  return segments.filter((segment) => {
+    // Times are not exact to the second, so ordinary text gets the benefit of the doubt.
+    if (loudFrames(segment, INAUDIBLE, 1) === 0) return false;
+    const invented = COURTESY.test(segment.text) || INVENTED.test(segment.text);
+    return !invented || loudFrames(segment, Math.max(FAINT, speech * FAINT_SHARE), 0) >= 2;
+  });
+}
+
 /**
  * Transcribes one audio or video file.
  * `prompt` carries the last words already transcribed, which keeps names and terms consistent
@@ -97,13 +153,15 @@ export function transcribeFile(inputPath, { language = "id", prompt = "", isWav1
       });
 
       const parsed = JSON.parse(await readFile(`${outBase}.json`, "utf8"));
-      const segments = cleanSegments(
+      const heard = dropUnheard(
         (parsed.transcription ?? []).map((item) => ({
           start: (item.offsets?.from ?? 0) / 1000,
           end: (item.offsets?.to ?? 0) / 1000,
           text: String(item.text ?? ""),
         })),
+        await loudness(wavPath),
       );
+      const segments = cleanSegments(heard);
       return { segments, durationSec, language: parsed.result?.language ?? language };
     } finally {
       await Promise.all([`${outBase}.json`, ...(isWav16k ? [] : [wavPath])].map((file) => rm(file, { force: true })));

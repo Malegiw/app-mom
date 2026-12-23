@@ -1,16 +1,14 @@
 import { useMemo, useState } from "react";
-import { Check, ClipboardPaste, ExternalLink } from "lucide-react";
+import { Check, ChevronRight, ClipboardPaste, ExternalLink } from "lucide-react";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { Textarea } from "@/components/arc/textarea/textarea";
-import { updateMeeting } from "@/lib/db";
 import { buildHandoffPrompt, HandoffError, parseHandoffReply } from "@/lib/handoff";
-import { toMinutes } from "@/lib/minutesPrompt";
-import { getSettings } from "@/lib/settings";
+import { t } from "@/lib/i18n";
+import { saveVisuals, storeMinutes } from "@/lib/minutesJobs";
+import { getSettings, useSettings } from "@/lib/settings";
 import type { Meeting } from "@/lib/types";
-import { mergeAttendees, saveVisuals } from "./useMinutesGenerator";
 
-const PLACEHOLDER_TITLE = "Rapat tanpa judul";
 const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 
 /**
@@ -18,6 +16,7 @@ const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
  * the reply back. No API key, no extra credit, and nothing leaves this app by itself.
  */
 export function HandoffPanel({ meeting, onDone, onCancel }: { meeting: Meeting; onDone: () => void; onCancel: () => void }) {
+  const { language, detail } = useSettings();
   const [copied, setCopied] = useState(false);
   const [reply, setReply] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -25,27 +24,24 @@ export function HandoffPanel({ meeting, onDone, onCancel }: { meeting: Meeting; 
 
   const prompt = useMemo(() => {
     try {
-      return buildHandoffPrompt(meeting, getSettings().language);
+      return buildHandoffPrompt(meeting, language, detail);
     } catch (cause) {
       return cause instanceof HandoffError ? cause.message : "";
     }
-  }, [meeting]);
+  }, [meeting, language, detail]);
   const ready = meeting.segments.length > 0;
 
-  async function copyPrompt() {
+  /** One tap: copies the prompt and opens Claude in a new tab. */
+  async function copyAndOpen() {
     setError(null);
     try {
       await navigator.clipboard.writeText(prompt);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
-      setError("Browser menolak menyalin otomatis. Pilih seluruh teks prompt di bawah, lalu salin dengan tahan atau Ctrl+C.");
+      setError(t("Browser menolak menyalin. Buka Cara manual di bawah, pilih seluruh teksnya, lalu salin sendiri.", "The browser refused to copy. Open By hand below, select all of the text, and copy it yourself."));
+      return;
     }
-  }
-
-  /** One tap: copies the prompt and opens Claude in a new tab. */
-  async function copyAndOpen() {
-    await copyPrompt();
     window.open("https://claude.ai/new", "_blank", "noopener");
   }
 
@@ -56,7 +52,7 @@ export function HandoffPanel({ meeting, onDone, onCancel }: { meeting: Meeting; 
     try {
       text = await navigator.clipboard.readText();
     } catch {
-      setError("Browser tidak mengizinkan membaca salinan. Buka Cara manual di bawah, tempel jawaban Claude di sana, lalu tekan Buat notulen.");
+      setError(t("Browser tidak mengizinkan membaca salinan. Buka Cara manual di bawah dan tempel jawaban Claude di sana.", "The browser does not allow reading what you copied. Open By hand below and paste Claude's answer there."));
       return;
     }
     setReply(text);
@@ -68,83 +64,71 @@ export function HandoffPanel({ meeting, onDone, onCancel }: { meeting: Meeting; 
     setSaving(true);
     try {
       const result = parseHandoffReply(raw);
-      const title = result.title.trim();
-      await updateMeeting(meeting.id, {
-        minutes: toMinutes(result, "claude.ai"),
-        attendees: mergeAttendees(meeting.attendees, result.attendees),
-        ...(meeting.title === PLACEHOLDER_TITLE && title ? { title } : {}),
-      });
+      await storeMinutes(meeting, result, "claude.ai", { language: getSettings().language, detail: getSettings().detail });
       await saveVisuals(meeting.id, result.visuals);
       onDone();
     } catch (cause) {
-      setError(cause instanceof HandoffError ? cause.message : "Notulen gagal disimpan. Coba lagi.");
+      setError(cause instanceof HandoffError ? cause.message : t("Notulen gagal disimpan. Coba lagi.", "The minutes could not be saved. Try again."));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="stack">
+    <div className="panel stack" data-editing="">
       <div>
-        <h2 className="sectionTitle">Susun notulen dengan langganan Claude</h2>
-        <p className="muted">Memakai paket Claude Anda sendiri. Tanpa kunci API dan tanpa kredit tambahan.</p>
+        <h2 className="sectionTitle">{t("Buat notulen lewat claude.ai", "Write the minutes through claude.ai")}</h2>
+        <p className="muted">{t("Memakai langganan Claude Anda, tanpa kunci API.", "Uses your Claude subscription, without an API key.")}</p>
       </div>
 
       {error ? (
-        <Alert tone="danger" title="Belum berhasil" onDismiss={() => setError(null)}>
+        <Alert tone="danger" title={t("Belum berhasil", "That did not work")} onDismiss={() => setError(null)}>
           {error}
         </Alert>
       ) : null}
 
       <ol className="steps">
-        <li>
-          <strong>Salin prompt dan buka Claude.</strong> Tempel di percakapan baru, lalu kirim.
-        </li>
-        <li>
-          <strong>Setelah Claude menjawab,</strong> ketuk Salin pada jawabannya.
-        </li>
-        <li>
-          <strong>Kembali ke sini</strong> dan ketuk Tempel jawaban. Notulen dan gambarnya langsung dibuat.
-        </li>
+        <li>{t("Ketuk Salin dan buka Claude, tempel di percakapan baru, lalu kirim.", "Tap Copy and open Claude, paste into a new chat, and send it.")}</li>
+        <li>{t("Setelah Claude menjawab, ketuk tombol salin pada jawabannya.", "When Claude has answered, tap the copy button on its answer.")}</li>
+        <li>{t("Kembali ke sini dan ketuk Tempel jawaban. Notulen dan gambarnya langsung dibuat.", "Come back here and tap Paste the answer. The minutes and pictures are made right away.")}</li>
       </ol>
 
       <div className="row">
-        <Button className="tone-blue" onClick={() => void copyAndOpen()} disabled={!ready}>
+        <Button className="tone-accent" onClick={() => void copyAndOpen()} disabled={!ready}>
           {copied ? <Check {...ICON} /> : <ExternalLink {...ICON} />}
-          {copied ? "Tersalin, Claude terbuka" : "Salin prompt dan buka Claude"}
+          {copied ? t("Tersalin", "Copied") : t("Salin dan buka Claude", "Copy and open Claude")}
         </Button>
-        <Button className="tone-orange" onClick={() => void pasteAndApply()} disabled={!ready} loading={saving}>
+        <Button variant="secondary" onClick={() => void pasteAndApply()} disabled={!ready} loading={saving}>
           <ClipboardPaste {...ICON} />
-          Tempel jawaban Claude
+          {t("Tempel jawaban", "Paste the answer")}
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          {t("Batal", "Cancel")}
         </Button>
       </div>
 
-      <details className="manual">
-        <summary>Cara manual, jika tombol di atas tidak jalan</summary>
+      <details className="fold">
+        <summary>
+          <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+          {t("Cara manual", "By hand")}
+        </summary>
         <div className="stack">
-      <Textarea label="Isi prompt (bisa dipilih dan disalin manual)" value={prompt} readOnly rows={5} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
-
-      <Textarea
-        label="Jawaban Claude"
-        description="Tempel seluruh jawaban. Teks di sekitar JSON tidak masalah."
-        value={reply}
-        onChange={(event) => setReply(event.target.value)}
-        rows={8}
-        spellCheck={false}
-        placeholder='{ "title": "...", ... }'
-      />
-
-          <Button className="tone-blue" onClick={() => void apply()} disabled={!reply.trim() || saving}>
-            Buat notulen dari jawaban
-          </Button>
+          <Textarea label={t("Teks untuk Claude", "Text for Claude")} value={prompt} readOnly rows={5} spellCheck={false} onFocus={(event) => event.currentTarget.select()} />
+          <Textarea
+            label={t("Jawaban Claude", "Claude's answer")}
+            description={t("Tempel seluruh jawaban, termasuk teks di sekitarnya", "Paste the whole answer, including any text around it")}
+            value={reply}
+            onChange={(event) => setReply(event.target.value)}
+            rows={8}
+            spellCheck={false}
+          />
+          <div>
+            <Button className="tone-accent" onClick={() => void apply()} disabled={!reply.trim() || saving}>
+              {t("Buat notulen dari jawaban", "Make the minutes from the answer")}
+            </Button>
+          </div>
         </div>
       </details>
-
-      <div className="row">
-        <Button variant="secondary" onClick={onCancel}>
-          Batal
-        </Button>
-      </div>
     </div>
   );
 }

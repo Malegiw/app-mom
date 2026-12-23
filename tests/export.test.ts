@@ -80,13 +80,29 @@ describe("exports", () => {
     expect(names.filter((name) => name.startsWith("xl/media/"))).toHaveLength(3);
   });
 
+  it("puts the headings in the language of the minutes", async () => {
+    const data = { ...(await bundle()), language: "en" as const };
+    const { zip } = await parts(await Packer.toBuffer(buildDocx(data)));
+    const xml = await zip.file("word/document.xml")!.async("string");
+    for (const heading of ["Opening", "Objectives", "Discussion", "Decisions", "Follow-ups", "Open questions", "Summary", "Attendance", "Appendix: transcript"]) expect(xml).toContain(heading);
+    expect(xml).not.toContain("Tindak lanjut");
+    expect(buildWorkbook(data).worksheets.map((sheet) => sheet.name)).toEqual(["Summary", "Discussion", "Decisions", "Follow-ups", "Attendance", "Transcript", "Pictures"]);
+  });
+
+  it("shows where in the meeting a decision was made", async () => {
+    const { zip } = await parts(await Packer.toBuffer(buildDocx(await bundle())));
+    expect(await zip.file("word/document.xml")!.async("string")).toContain("Peluncuran mundur satu minggu menjadi tanggal 8 (04:19)");
+    const decisions = buildWorkbook(await bundle()).getWorksheet("Keputusan")!;
+    expect(decisions.getCell("C2").value).toBe("04:19");
+  });
+
   it("builds a PowerPoint deck with a slide per section", async () => {
     const data = (await buildPptx(await bundle()).write({ outputType: "nodebuffer" })) as Buffer;
     save("contoh.pptx", data);
     const { zip, names } = await parts(data);
     const slides = names.filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
-    // cover, details, opening, objectives, 3 discussion, decisions, follow-ups, summary, visual, drawing, picture, attendees
-    expect(slides).toHaveLength(14);
+    // cover, details, opening, objectives, 3 discussion, decisions, follow-ups, open questions, summary, visual, drawing, picture, attendees
+    expect(slides).toHaveLength(15);
     const all = (await Promise.all(slides.map((name) => zip.file(name)!.async("string")))).join("\n");
     for (const title of ["Detail rapat", "Pembukaan", "Tujuan", "Keputusan", "Tindak lanjut", "Rangkuman", "Ringkasan visual", "Dokumentasi", "Daftar hadir"]) {
       expect(all).toContain(title);

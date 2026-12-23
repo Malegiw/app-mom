@@ -1,11 +1,16 @@
 import { listAssets } from "../db";
 import { safeFileName } from "../format";
+import { titleOf } from "../i18n";
 import { blobToDataUrl } from "../images";
-import type { Meeting } from "../types";
+import { getSettings } from "../settings";
+import type { Lang, Meeting } from "../types";
 import { renderVisualSummary, VISUAL_HEIGHT, VISUAL_WIDTH } from "../visual";
-import { EXPORT_INFO, type ExportBundle, type ExportImage, type ExportKind } from "./common";
+import { EXPORT_INFO, labeler, type ExportBundle, type ExportImage, type ExportKind } from "./common";
 
-export { EXPORT_INFO, type ExportKind } from "./common";
+export { EXPORT_INFO, exportDescription, type ExportKind } from "./common";
+
+/** Files speak the language of the minutes. A meeting without minutes uses the language set for new ones. */
+export const documentLanguage = (meeting: Meeting): Lang => (meeting.minutes ? (meeting.minutes.language ?? "id") : getSettings().language);
 
 /** Collects the meeting, its pictures, and the visual summary into one bundle for the file builders. */
 export async function gatherBundle(meeting: Meeting, organization: string): Promise<ExportBundle> {
@@ -22,18 +27,20 @@ export async function gatherBundle(meeting: Meeting, organization: string): Prom
       type: asset.mime === "image/png" ? "png" : "jpg",
     });
   }
-  const visualBlob = await renderVisualSummary(meeting);
+  const language = documentLanguage(meeting);
+  const L = labeler(language);
+  const visualBlob = await renderVisualSummary(meeting, language);
   const visual: ExportImage | null = visualBlob
     ? {
-        name: "Ringkasan visual",
-        caption: "Ringkasan visual rapat",
+        name: L("Ringkasan visual", "Visual summary"),
+        caption: L("Ringkasan visual rapat", "Visual summary of the meeting"),
         dataUrl: await blobToDataUrl(visualBlob),
         width: VISUAL_WIDTH,
         height: VISUAL_HEIGHT,
         type: "png",
       }
     : null;
-  return { meeting, images, visual, drawings, organization };
+  return { meeting: { ...meeting, title: titleOf(meeting, language) }, images, visual, drawings, organization, language };
 }
 
 /** Builds the file. Each format's library is loaded on first use so the app itself stays light. */
@@ -55,7 +62,7 @@ export async function buildExport(kind: ExportKind, bundle: ExportBundle): Promi
 }
 
 export function exportFileName(meeting: Meeting, kind: ExportKind): string {
-  return `Notulen-${safeFileName(meeting.title)}-${meeting.date}.${EXPORT_INFO[kind].extension}`;
+  return `${labeler(documentLanguage(meeting))("Notulen", "Minutes")}-${safeFileName(titleOf(meeting, documentLanguage(meeting)))}-${meeting.date}.${EXPORT_INFO[kind].extension}`;
 }
 
 export function downloadBlob(blob: Blob, fileName: string): void {

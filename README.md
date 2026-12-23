@@ -2,7 +2,7 @@
 
 Notula mencatat hasil rapat, baik rapat online (Microsoft Teams, Zoom, Google Meet) maupun tatap muka. Hasilnya berupa transkrip dan notulen yang berisi tulisan dan gambar, lalu bisa diekspor ke Word, Excel, dan PowerPoint.
 
-Notula adalah aplikasi web yang bisa dipasang (PWA), jadi satu aplikasi yang sama berjalan di ponsel, iPad atau tablet, dan komputer.
+Notula adalah aplikasi web yang bisa dipasang (PWA), jadi satu aplikasi yang sama berjalan di ponsel, iPad atau tablet, dan komputer. Untuk iPhone dan iPad ada juga aplikasi sendiri yang tetap merekam saat diminimalkan atau layar terkunci. Antarmukanya tersedia dalam bahasa Indonesia dan Inggris.
 
 Buka aplikasinya: <https://malegiw.github.io/app-mom/>
 
@@ -37,20 +37,62 @@ Wi-Fi yang sama tidak selalu ada. Dengan [Tailscale](https://tailscale.com) (gra
 1. Pasang Tailscale di Mac mini, HP, dan iPad, lalu masuk dengan akun yang sama.
 2. Di Mac mini: `tailscale serve --bg 8787` (sekali saja). Ini memberi mesin alamat HTTPS pribadi.
 3. Jalankan mesin dengan `npm run start:remote`, atau nyalakan otomatis dengan `./scripts/autostart.sh install`.
-4. Di Pengaturan pada Mac mini, salin alamat `https://...ts.net` dan kode akses. Isi keduanya di Pengaturan HP dan iPad.
+4. Di Pengaturan pada Mac mini, ketuk **Salin tautan**, lalu buka tautan itu di HP atau iPad dan ketuk **Sambungkan**. Alamat mesin terisi sendiri.
 
-Mesin tetap meminta kode akses untuk setiap permintaan dari jauh, dan hanya perangkat di jaringan Tailscale Anda yang bisa menjangkaunya. Mac mini harus menyala dan terhubung ke internet.
+Lewat Tailscale, pemilik akun yang sama tidak perlu kode akses. Perangkat lain ditolak. Mac mini harus menyala, terhubung ke internet, dan Tailscale di sana harus aktif. Bila Tailscale mati, halaman Pengaturan di Mac mini mengatakannya. Mesin mencari Tailscale lagi setiap menit, jadi tidak perlu dijalankan ulang setelah komputer dinyalakan.
 
 ## Yang bisa dilakukan
 
-- **Merekam rapat** lewat mikrofon, dengan transkrip langsung selama rapat berjalan.
-- **Merekam audio rapat online** di komputer: suara tab atau jendela Teams, Zoom, atau Meet digabung dengan mikrofon.
-- **Mengimpor transkrip** dari Teams, Zoom, atau Meet (`.vtt`, `.docx`, `.srt`, `.txt`), atau menempel teks.
-- **Mentranskripsikan rekaman** audio dan video menjadi teks dengan label pembicara (butuh kunci ElevenLabs).
-- **Menyusun notulen otomatis** dengan Claude: topik dan pembukaan, tujuan, isi pembahasan, keputusan, tindak lanjut, rangkuman, dan daftar hadir lewat langganan Claude Anda (salin prompt ke claude.ai, tempel jawabannya) atau otomatis dengan kunci API.
-- **Menulis atau mengubah notulen sendiri**, tanpa kunci API apa pun.
-- **Menambahkan gambar**: foto papan tulis, slide, atau tangkapan layar. Notula juga menggambar satu halaman ringkasan visual.
-- **Mengekspor** ke Word (`.docx`), Excel (`.xlsx`), dan PowerPoint (`.pptx`), lengkap dengan gambar, daftar hadir, dan transkrip.
+**Merekam**
+
+- Satu tombol **Rekam sekarang** di semua halaman. Rapatnya dibuat sendiri, judulnya diisi Claude setelah notulen jadi.
+- Sumber suara: mikrofon perangkat, suara komputer (tab atau jendela Teams, Zoom, Meet), atau keduanya. Suara lawan bicara tetap terekam saat memakai headset.
+- Transkrip langsung beberapa detik setelah ucapan terdengar, lalu seluruh rekaman dibaca ulang supaya lebih tepat.
+- Empat tombol **tanda momen**: Penting, Keputusan, Tindak lanjut, Pertanyaan. Momen itu diberi bobot lebih di notulen.
+- **Jendela mini** yang selalu di atas Teams atau Zoom (Chrome dan Edge di komputer).
+- Peringatan bila mikrofon bisu atau diambil aplikasi lain.
+- Rekaman disimpan sedikit demi sedikit. Bila browser tertutup atau baterai habis, rekaman diselamatkan saat Notula dibuka lagi dan transkripnya dilengkapi.
+
+**Membaca dan menyaring**
+
+- **Garis rapat**: seluruh rapat digambar menurut waktunya. Ketuk untuk melompat dan mendengarkan dari titik itu.
+- Cari di semua rapat atau di satu transkrip, saring menurut pembicara atau bagian yang ditandai.
+- **Tandai pembicara**: pilih nama, lalu ketuk bagian yang ia ucapkan.
+- Pemutar suara dengan kecepatan 1 sampai 2 kali.
+
+**Merangkum**
+
+- Notulen disusun Claude lewat langganan: pembukaan, tujuan, pembahasan, keputusan, tindak lanjut, pertanyaan terbuka, dan rangkuman, dalam tiga tingkat rincian.
+- Setiap butir membawa **waktu sumbernya**. Ketuk waktunya untuk membaca ucapan aslinya atau mendengarkannya.
+- Hal yang meragukan diberi catatan "perlu dicek", bukan ditebak.
+- Tindak lanjut yang belum selesai dari semua rapat terkumpul di halaman awal.
+- Gambar: foto papan tulis, tangkapan layar, ringkasan visual, serta diagram buatan Claude.
+- Ekspor ke Word, Excel, PowerPoint, atau salin sebagai teks untuk WhatsApp dan email.
+
+**Lainnya**
+
+- Impor transkrip Teams, Zoom, atau Meet (`.vtt`, `.docx`, `.srt`, `.txt`) dan rekaman audio atau video. Video dikecilkan menjadi audio lebih dulu.
+- Bahasa Indonesia dan Inggris, mode terang dan gelap, enam tema warna, dan tiga ukuran teks bacaan.
+- Cadangan satu berkas berisi semua rapat, rekaman, dan gambar.
+
+## Aplikasi iPhone dan iPad
+
+iOS menghentikan mikrofon halaman web begitu diminimalkan. Aplikasi di folder `ios/` merekam sendiri, jadi rekaman tetap berjalan saat aplikasi diminimalkan atau layar terkunci. Isinya tetap situs Notula yang sama, jadi pembaruan situs langsung ikut.
+
+Memasangnya dari Mac:
+
+1. Pasang Xcode dari App Store, buka sekali, dan setujui lisensinya.
+2. Buka `ios/Notula.xcodeproj`. Di Xcode > Settings > Accounts, masuk dengan Apple ID.
+3. Pilih proyek Notula, tab **Signing & Capabilities**, lalu pilih Team Anda. Bila nama `id.ymd.notula` ditolak, ganti dengan nama lain yang unik.
+4. Sambungkan iPhone atau iPad dengan kabel dan ketuk Percayai. Nyalakan Pengaturan > Privasi & Keamanan > Mode Pengembang, lalu mulai ulang perangkat.
+5. Pilih perangkat itu di bagian atas Xcode, lalu tekan Run.
+6. Bila iOS menolak membuka aplikasinya: Pengaturan > Umum > VPN & Manajemen Perangkat, lalu percayai Apple ID Anda.
+
+Dengan Apple ID gratis, aplikasi perlu dipasang ulang setiap 7 hari. Dengan Apple Developer Program, setiap 1 tahun. Memasang ulang tidak menghapus rapat.
+
+Aplikasi ini punya penyimpanan sendiri, terpisah dari ikon Layar Utama Safari. Pindahkan rapat lama dengan **Simpan cadangan** di sana dan **Pulihkan cadangan** di sini.
+
+iOS tidak mengizinkan aplikasi mana pun merekam suara panggilan aplikasi lain. Bila Teams atau Zoom dipakai di iPhone atau iPad yang sama, mikrofon diambil alih dan Notula menunggu sampai panggilan selesai. Untuk rapat online, jalankan rapatnya di komputer, atau letakkan perangkat Notula di dekat pengeras suara perangkat lain.
 
 ## Menjalankan
 
@@ -77,46 +119,37 @@ Perintah lain:
 
 ## Kunci API
 
-Kunci diisi di halaman **Pengaturan** dan hanya tersimpan di browser perangkat itu.
+Tidak diperlukan. Notulen disusun lewat langganan Claude di mesin Notula, dan suara diubah menjadi teks oleh Whisper di komputer yang sama. Saat mesin mati, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama.
 
-| Kunci | Dipakai untuk | Wajib? |
-| --- | --- | --- |
-| Claude (Anthropic) | Menyusun notulen otomatis penuh | Tidak. Tanpa kunci, pakai langganan Claude lewat salin-tempel |
-| ElevenLabs | Mengubah rekaman audio atau video menjadi teks | Tidak |
-
-Tanpa kunci apa pun, Notula tetap bisa menyusun notulen lewat langganan Claude (tanpa biaya tambahan), merekam, membuat transkrip langsung, mengimpor transkrip, menulis notulen manual, dan mengekspor.
+Bagi yang mau, kunci Claude (Anthropic) dan ElevenLabs bisa diisi di **Pengaturan** dan hanya tersimpan di perangkat itu. Pemakaiannya ditagih terpisah dari langganan.
 
 ## Cara pakai untuk tiap jenis rapat
 
-**Rapat tatap muka.** Buat rapat baru, pilih Rekam, lalu letakkan perangkat dekat para pembicara. Transkrip langsung berjalan selama rapat.
+**Rapat tatap muka.** Ketuk **Rekam sekarang** dan letakkan perangkat dekat para pembicara. Di iPhone dan iPad, pakai aplikasi dari folder `ios/` supaya layar boleh dikunci.
 
-**Teams, Zoom, atau Meet di komputer.** Ada dua cara:
+**Teams, Zoom, atau Meet di komputer.** Buka Notula di Chrome atau Edge, buat rapat, lalu pilih sumber suara komputer dan mikrofon. Pilih tab atau jendela rapat dan centang berbagi audio. Nyalakan jendela mini bila perlu. Bila Teams atau Zoom membuat transkrip sendiri, impor berkasnya untuk mendapat nama pembicara.
 
-1. Paling akurat: nyalakan fitur transkrip bawaan Teams atau Zoom, unduh berkas transkripnya setelah rapat, lalu impor ke Notula. Nama pembicara ikut terbaca.
-2. Rekam dari Notula dengan sumber suara "Audio rapat online dan mikrofon". Pilih tab atau jendela rapat dan centang berbagi audio. Rekaman lalu bisa ditranskripsikan dengan ElevenLabs.
-
-**Rapat online di ponsel atau tablet.** Browser ponsel tidak bisa mengambil suara aplikasi lain. Gunakan pengeras suara dan rekam lewat mikrofon, atau impor transkrip setelah rapat.
+**Rapat online di ponsel atau tablet.** Suara panggilan di perangkat yang sama tidak bisa direkam. Pakai perangkat kedua untuk Notula dengan pengeras suara menyala, atau impor rekaman dan transkripnya setelah rapat.
 
 ## Privasi dan data
 
-- Rapat, rekaman, dan gambar tersimpan di browser perangkat (IndexedDB). Tidak ada server Notula dan tidak ada sinkronisasi antar perangkat.
-- Transkrip dan gambar dikirim ke Anthropic hanya saat notulen dibuat. Audio dikirim ke ElevenLabs hanya saat Anda menekan Transkripsikan atau mengimpor audio.
-- Transkrip langsung memakai layanan suara bawaan browser. Di Chrome dan Edge, audio diproses di server pembuat browser.
-- Menghapus data browser ikut menghapus rapat. Ekspor notulen yang penting.
+- Rapat, rekaman, dan gambar tersimpan di perangkat (IndexedDB). Tidak ada server Notula dan tidak ada sinkronisasi antar perangkat.
+- Lewat mesin Notula, suara diolah di komputer Anda sendiri. Transkrip dan gambar dikirim ke Anthropic hanya saat notulen dibuat.
+- Tanpa mesin, transkrip langsung memakai layanan suara bawaan browser. Di Chrome dan Edge, suara diproses di server pembuat browser.
+- Menghapus data browser atau aplikasi ikut menghapus rapat. Simpan cadangan secara berkala.
 - Minta persetujuan peserta sebelum merekam rapat.
 
 ## Batasan yang perlu diketahui
 
-- Transkrip langsung tidak memberi label pembicara dan akurasinya bergantung pada browser. Gunakan Ganti nama pembicara atau transkripsi ElevenLabs untuk hasil yang lebih rapi.
-- Transkrip langsung tidak tersedia di Firefox.
-- Merekam audio rapat online hanya tersedia di browser komputer berbasis Chromium (Chrome, Edge).
-- Kunci API tersimpan di browser tanpa enkripsi tambahan. Jangan isi kunci di perangkat bersama.
+- Whisper tidak mengenali siapa yang berbicara. Pakai Tandai pembicara, impor transkrip Teams atau Zoom, atau ElevenLabs.
+- Merekam suara komputer dan jendela mini hanya ada di Chrome dan Edge di komputer.
+- Kunci API, bila diisi, tersimpan di browser tanpa enkripsi tambahan. Jangan isi kunci di perangkat bersama.
 
 ## Memasang di perangkat
 
 Setelah aplikasi dipublikasikan di alamat HTTPS:
 
-- iPhone dan iPad: buka di Safari, ketuk Bagikan, lalu Tambah ke Layar Utama.
+- iPhone dan iPad: buka di Safari, ketuk Bagikan, lalu Tambah ke Layar Utama. Supaya tetap merekam saat diminimalkan, pakai [aplikasi iPhone dan iPad](#aplikasi-iphone-dan-ipad).
 - Android: buka di Chrome, ketuk menu, lalu Pasang aplikasi.
 - Komputer: buka di Chrome atau Edge, lalu klik ikon pasang di bilah alamat.
 
@@ -128,7 +161,9 @@ Build memakai path relatif dan routing berbasis hash, jadi berjalan di alamat `h
 
 ## Tampilan
 
-Komponen antarmuka berasal dari [Arc](https://uiarc.dev), dipasang lewat MCP dan shadcn CLI ke `src/components/arc/`. Palet warnanya putih, biru, dan oranye dengan acuan Pantone:
+Arahnya buku catatan notulis dan alat perekam: permukaan tenang, satu warna terang (oranye) yang selalu berarti suara, dan garis rapat sebagai tanda pengenalnya. Semua gaya ada di `src/styles/notula.css`.
+
+Sebagian komponen antarmuka berasal dari [Arc](https://uiarc.dev) (`src/components/arc/`) dan [beUI](https://beui.dev) (`src/components/beui/`). Warna dasarnya mengacu ke Pantone, dan salinannya untuk ekspor ada di `src/lib/brand.ts`:
 
 | Warna | Acuan Pantone | Hex |
 | --- | --- | --- |
@@ -136,25 +171,32 @@ Komponen antarmuka berasal dari [Arc](https://uiarc.dev), dipasang lewat MCP dan
 | Biru | 19-4052 TCX Classic Blue | `#0F4C81` |
 | Oranye | Orange 021 C | `#FE5000` |
 
-Nilai hex adalah pendekatan sRGB dari tiap warna. Token warna ada di `src/styles/theme.css`, dan salinannya untuk ekspor di `src/lib/brand.ts`.
+Nilai hex adalah pendekatan sRGB dari tiap warna. Tema warna lain (Laut, Hutan, Anggur, Kopi, Grafit) hanya mengganti warna biru.
 
 ## Susunan kode
 
 ```
+engine/                Mesin di komputer: Whisper, Claude Code, Wi-Fi, Tailscale
+ios/                   Aplikasi iPhone dan iPad yang merekam di latar belakang
 src/
-  components/arc/      Komponen Arc (tombol, dialog, tab, dropzone, dan lainnya)
-  components/meeting/  Ruang kerja rapat: perekam, transkrip, notulen, peserta, gambar, ekspor
+  components/recorder/ Perekam, jendela mini, tanda momen
+  components/meeting/  Transkrip, notulen, peserta, gambar, ekspor, pemutar
+  components/arc/      Komponen Arc (tombol, dialog, tab, dan lainnya)
   pages/               Beranda, rapat, pengaturan
   lib/
-    recorder.ts        Perekaman mikrofon dan audio rapat online
-    speech.ts          Transkrip langsung dari browser
-    stt.ts             Transkripsi rekaman lewat ElevenLabs Scribe
-    transcript.ts      Pembaca VTT, SRT, Word, dan teks biasa
-    summarize.ts       Penyusunan notulen dengan Claude
-    visual.ts          Gambar ringkasan visual
-    export/            Pembuat berkas Word, Excel, dan PowerPoint
+    recorder.ts        Perekaman mikrofon dan suara komputer
+    native.ts          Penghubung ke perekam aplikasi iPhone dan iPad
+    safeguard.ts       Menyimpan potongan rekaman selama merekam
+    recovery.ts        Menyelamatkan rekaman yang terputus
+    engine.ts          Sambungan ke mesin
+    minutesPrompt.ts   Petunjuk untuk Claude dan bentuk jawabannya
+    timeline.ts        Garis rapat
+    search.ts          Pencarian dan saringan
+    backup.ts          Cadangan
+    i18n.ts            Bahasa antarmuka
+    export/            Pembuat berkas Word, Excel, PowerPoint, dan teks
     db.ts              Penyimpanan lokal (IndexedDB lewat Dexie)
-tests/                 Pengujian pembaca transkrip, ekspor, dan permintaan ke Claude
+tests/                 Pengujian
 ```
 
 Teknologi: React, TypeScript, Vite, Dexie, `@anthropic-ai/sdk`, `docx`, `exceljs`, `pptxgenjs`, dan `vite-plugin-pwa`.

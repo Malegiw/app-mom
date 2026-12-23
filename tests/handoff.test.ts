@@ -59,7 +59,8 @@ describe("parseHandoffReply", () => {
   it("reads JSON inside a code block with chatter around it", () => {
     const raw = `Tentu, ini notulennya:\n\n\`\`\`json\n${JSON.stringify(reply, null, 2)}\n\`\`\`\n\nSemoga membantu.`;
     const result = parseHandoffReply(raw);
-    expect(result.decisions).toEqual(["Peluncuran tanggal 8"]);
+    expect(result.decisions).toEqual([{ text: "Peluncuran tanggal 8", at: "" }]);
+    expect(toMinutes(result, "claude.ai").decisions).toEqual(["Peluncuran tanggal 8"]);
     expect(toMinutes(result, "claude.ai").source).toBe("ai");
   });
 

@@ -1,4 +1,5 @@
 import { uid, type Lang, type Segment } from "./types";
+import { t } from "./i18n";
 
 /**
  * Speech to text for recorded or imported audio, through ElevenLabs Scribe.
@@ -35,7 +36,7 @@ export async function transcribeAudio(
   audio: Blob,
   options: { apiKey: string; language: Lang | "auto"; fileName: string; signal?: AbortSignal },
 ): Promise<TranscriptionResult> {
-  if (!options.apiKey) throw new TranscriptionError("Kunci API ElevenLabs belum diisi di Pengaturan.");
+  if (!options.apiKey) throw new TranscriptionError(t("Kunci API ElevenLabs belum diisi di Pengaturan.", "The ElevenLabs API key is missing in Settings."));
 
   const form = new FormData();
   form.append("file", audio, options.fileName);
@@ -55,7 +56,7 @@ export async function transcribeAudio(
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new TranscriptionError("Tidak bisa menghubungi layanan transkripsi. Periksa koneksi internet, lalu coba lagi.");
+    throw new TranscriptionError(t("Tidak bisa menghubungi layanan transkripsi. Periksa koneksi internet, lalu coba lagi.", "The transcription service cannot be reached. Check your internet connection, then try again."));
   }
 
   if (!response.ok) {
@@ -68,10 +69,10 @@ export async function transcribeAudio(
     } catch {
       // The body was not JSON. The status code below is enough.
     }
-    if (response.status === 401) throw new TranscriptionError("Kunci API ElevenLabs tidak valid. Periksa kembali di Pengaturan.");
-    if (response.status === 413) throw new TranscriptionError("Berkas audio terlalu besar untuk layanan transkripsi.");
-    if (response.status === 429) throw new TranscriptionError("Kuota atau batas permintaan ElevenLabs tercapai. Coba lagi beberapa saat lagi.");
-    throw new TranscriptionError(`Transkripsi gagal (${response.status}). ${detail}`.trim());
+    if (response.status === 401) throw new TranscriptionError(t("Kunci API ElevenLabs tidak valid. Periksa kembali di Pengaturan.", "The ElevenLabs API key is not valid. Check it in Settings."));
+    if (response.status === 413) throw new TranscriptionError(t("Berkas audio terlalu besar untuk layanan transkripsi.", "The audio file is too large for the transcription service."));
+    if (response.status === 429) throw new TranscriptionError(t("Kuota atau batas permintaan ElevenLabs tercapai. Coba lagi beberapa saat lagi.", "The ElevenLabs quota or rate limit was reached. Try again in a while."));
+    throw new TranscriptionError(`${t("Transkripsi gagal", "Transcription failed")} (${response.status}). ${detail}`.trim());
   }
 
   const data = (await response.json()) as ScribeResponse;

@@ -1,4 +1,5 @@
-/** Picture helpers: every picture is stored as a JPEG so Word, Excel, and PowerPoint can all embed it. */
+
+import { t } from "./i18n";/** Picture helpers: every picture is stored as a JPEG so Word, Excel, and PowerPoint can all embed it. */
 
 export interface NormalizedImage {
   blob: Blob;
@@ -34,7 +35,7 @@ async function decode(source: Blob): Promise<{ draw: (ctx: CanvasRenderingContex
     };
   } catch {
     URL.revokeObjectURL(url);
-    throw new Error("Gambar ini tidak bisa dibuka di browser ini. Coba simpan sebagai JPG atau PNG lebih dulu.");
+    throw new Error(t("Gambar ini tidak bisa dibuka di browser ini. Coba simpan sebagai JPG atau PNG lebih dulu.", "This browser cannot open that picture. Save it as JPG or PNG first."));
   }
 }
 
@@ -49,7 +50,7 @@ export async function normalizeImage(source: Blob, maxSide = 2000, quality = 0.8
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("Browser ini tidak bisa memproses gambar.");
+    if (!ctx) throw new Error(t("Browser ini tidak bisa memproses gambar.", "This browser cannot process pictures."));
     // JPEG has no transparency: paint white first so see-through PNGs do not turn black.
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, width, height);
@@ -63,7 +64,7 @@ export async function normalizeImage(source: Blob, maxSide = 2000, quality = 0.8
 
 export function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Gambar gagal dibuat."))), type, quality);
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error(t("Gambar gagal dibuat.", "The picture could not be created.")))), type, quality);
   });
 }
 
@@ -71,7 +72,7 @@ export function blobToDataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
-    reader.onerror = () => reject(reader.error ?? new Error("Berkas gagal dibaca."));
+    reader.onerror = () => reject(reader.error ?? new Error(t("Berkas gagal dibaca.", "The file could not be read.")));
     reader.readAsDataURL(blob);
   });
 }

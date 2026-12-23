@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { meetingBrief, MinutesSchema, outputJsonSchema, systemPrompt, toMinutes, type GeneratedMinutes } from "./minutesPrompt";
-import type { Lang, Meeting } from "./types";
+import type { DetailLevel, Lang, Meeting } from "./types";
+import { t } from "./i18n";
 
 /**
  * Turns a transcript (plus any pictures from the meeting) into structured minutes with Claude.
@@ -21,6 +22,7 @@ export interface GenerateOptions {
   apiKey: string;
   model: string;
   language: Lang;
+  detail?: DetailLevel;
   meeting: Meeting;
   images: ModelImage[];
   signal?: AbortSignal;
@@ -31,9 +33,9 @@ export interface GenerateOptions {
 export class SummaryError extends Error {}
 
 export async function generateMinutes(options: GenerateOptions): Promise<GeneratedMinutes> {
-  const { apiKey, model, language, meeting, images, signal, onProgress } = options;
-  if (!apiKey) throw new SummaryError("Kunci API Claude belum diisi di Pengaturan.");
-  if (meeting.segments.length === 0) throw new SummaryError("Transkrip masih kosong. Rekam, impor, atau tempel transkrip lebih dulu.");
+  const { apiKey, model, language, detail, meeting, images, signal, onProgress } = options;
+  if (!apiKey) throw new SummaryError(t("Kunci API Claude belum diisi di Pengaturan.", "The Claude API key is missing in Settings."));
+  if (meeting.segments.length === 0) throw new SummaryError(t("Transkrip masih kosong. Rekam, impor, atau tempel transkrip lebih dulu.", "The transcript is still empty. Record, import, or paste one first."));
 
   // The key belongs to the person using this device and never leaves it except to reach Anthropic,
   // which is what makes a direct browser call acceptable here.
@@ -54,7 +56,7 @@ export async function generateMinutes(options: GenerateOptions): Promise<Generat
       {
         model,
         max_tokens: 32000,
-        system: systemPrompt(language),
+        system: systemPrompt(language, false, detail),
         messages: [{ role: "user", content }],
         output_config: { effort: "medium", format: { type: "json_schema", schema: OUTPUT_SCHEMA } },
         ...(supportsFallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
@@ -65,10 +67,10 @@ export async function generateMinutes(options: GenerateOptions): Promise<Generat
     const message = await stream.finalMessage();
 
     if (message.stop_reason === "refusal") {
-      throw new SummaryError("Claude menolak memproses rapat ini. Periksa isi transkrip, lalu coba lagi.");
+      throw new SummaryError(t("Claude menolak memproses rapat ini. Periksa isi transkrip, lalu coba lagi.", "Claude declined to process this meeting. Check the transcript, then try again."));
     }
     if (message.stop_reason === "max_tokens") {
-      throw new SummaryError("Notulen terpotong karena terlalu panjang. Coba ringkas transkrip atau bagi rapat menjadi dua.");
+      throw new SummaryError(t("Notulen terpotong karena terlalu panjang. Coba ringkas transkrip atau bagi rapat menjadi dua.", "The minutes were cut off because they are too long. Shorten the transcript or split the meeting in two."));
     }
 
     const json = message.content
@@ -76,30 +78,30 @@ export async function generateMinutes(options: GenerateOptions): Promise<Generat
       .map((block) => block.text)
       .join("");
     const parsed = MinutesSchema.safeParse(JSON.parse(json));
-    if (!parsed.success) throw new SummaryError("Jawaban Claude tidak sesuai format notulen. Coba buat ulang.");
+    if (!parsed.success) throw new SummaryError(t("Jawaban Claude tidak sesuai format notulen. Coba buat ulang.", "Claude's answer did not follow the minutes format. Try again."));
     return parsed.data;
   } catch (error) {
     if (error instanceof SummaryError) throw error;
     if (error instanceof Anthropic.APIUserAbortError) throw error;
     if (error instanceof Anthropic.AuthenticationError) {
-      throw new SummaryError("Kunci API Claude tidak valid. Periksa kembali di Pengaturan.");
+      throw new SummaryError(t("Kunci API Claude tidak valid. Periksa kembali di Pengaturan.", "The Claude API key is not valid. Check it in Settings."));
     }
     if (error instanceof Anthropic.PermissionDeniedError) {
-      throw new SummaryError("Kunci API ini tidak punya akses ke model yang dipilih. Pilih model lain di Pengaturan.");
+      throw new SummaryError(t("Kunci API ini tidak punya akses ke model yang dipilih. Pilih model lain di Pengaturan.", "This API key has no access to the chosen model. Choose another one in Settings."));
     }
     if (error instanceof Anthropic.RateLimitError) {
-      throw new SummaryError("Batas permintaan Claude tercapai. Tunggu sebentar, lalu coba lagi.");
+      throw new SummaryError(t("Batas permintaan Claude tercapai. Tunggu sebentar, lalu coba lagi.", "Claude's rate limit was reached. Wait a moment, then try again."));
     }
     if (error instanceof Anthropic.BadRequestError) {
-      throw new SummaryError(`Permintaan ditolak oleh Claude: ${error.message}`);
+      throw new SummaryError(`${t("Permintaan ditolak oleh Claude", "Claude rejected the request")}: ${error.message}`);
     }
     if (error instanceof Anthropic.APIConnectionError) {
-      throw new SummaryError("Tidak bisa menghubungi Claude. Periksa koneksi internet, lalu coba lagi.");
+      throw new SummaryError(t("Tidak bisa menghubungi Claude. Periksa koneksi internet, lalu coba lagi.", "Claude cannot be reached. Check your internet connection, then try again."));
     }
     if (error instanceof Anthropic.APIError) {
-      throw new SummaryError(`Claude sedang bermasalah (${error.status ?? "tanpa kode"}). Coba lagi beberapa saat lagi.`);
+      throw new SummaryError(t(`Claude sedang bermasalah (${error.status ?? "tanpa kode"}). Coba lagi beberapa saat lagi.`, `Claude is having trouble (${error.status ?? "no code"}). Try again in a while.`));
     }
-    if (error instanceof SyntaxError) throw new SummaryError("Jawaban Claude tidak lengkap. Coba buat ulang.");
+    if (error instanceof SyntaxError) throw new SummaryError(t("Jawaban Claude tidak lengkap. Coba buat ulang.", "Claude's answer is incomplete. Try again."));
     throw error;
   }
 }

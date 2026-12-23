@@ -17,11 +17,11 @@ final class BackgroundRecorder {
 
         var errorDescription: String? {
             switch self {
-            case .permissionDenied: return "Izin mikrofon ditolak. Nyalakan di Pengaturan iPhone atau iPad, bagian Notula, lalu coba lagi."
-            case .alreadyRecording: return "Rekaman lain masih berjalan."
-            case .noInput: return "Mikrofon tidak bisa dipakai saat ini. Tutup panggilan atau aplikasi lain yang memakainya, lalu coba lagi."
-            case .notFound: return "Rekaman tidak ditemukan."
-            case .encodingFailed: return "Rekaman gagal diubah menjadi berkas audio."
+            case .permissionDenied: return say("Izin mikrofon ditolak. Nyalakan di Pengaturan iPhone atau iPad, bagian Notula, lalu coba lagi.", "Microphone access was denied. Turn it on in the iPhone or iPad Settings, under Notula, then try again.")
+            case .alreadyRecording: return say("Rekaman lain masih berjalan.", "Another recording is still running.")
+            case .noInput: return say("Mikrofon tidak bisa dipakai saat ini. Tutup panggilan atau aplikasi lain yang memakainya, lalu coba lagi.", "The microphone cannot be used right now. End the call or close the app that is using it, then try again.")
+            case .notFound: return say("Rekaman tidak ditemukan.", "The recording was not found.")
+            case .encodingFailed: return say("Rekaman gagal diubah menjadi berkas audio.", "The recording could not be turned into an audio file.")
             }
         }
     }
@@ -318,7 +318,7 @@ final class BackgroundRecorder {
         guard state == .recording else { return }
         state = .interrupted
         closeMicrophone()
-        announce(title: "Rekaman terhenti sementara", body: "Mikrofon dipakai aplikasi lain. Buka Notula setelah selesai untuk melanjutkan.")
+        announce(title: say("Rekaman terhenti sementara", "Recording is on hold"), body: say("Mikrofon dipakai aplikasi lain. Buka Notula setelah selesai untuk melanjutkan.", "Another app is using the microphone. Open Notula afterwards to continue."))
     }
 
     private func recoverMicrophone() {

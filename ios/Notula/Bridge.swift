@@ -18,12 +18,15 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         // Only Notula's own page may reach the microphone and the recordings.
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == allowedHost,
               let body = message.body as? [String: Any], let command = body["command"] as? String else {
-            replyHandler(nil, "Permintaan tidak dikenal.")
+            replyHandler(nil, say("Permintaan tidak dikenal.", "Unknown request."))
             return
         }
         let id = body["id"] as? String ?? ""
 
         switch command {
+        case "language":
+            Language.chosen = body["language"] as? String
+            replyHandler(true, nil)
         case "start":
             Task { @MainActor in
                 do {
@@ -62,7 +65,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             let offset = body["offset"] as? Int ?? 0, length = body["length"] as? Int ?? 0
             answerLater(replyHandler) { try self.recorder.readAudio(id: id, offset: offset, length: length).base64EncodedString() }
         default:
-            replyHandler(nil, "Perintah tidak dikenal.")
+            replyHandler(nil, say("Perintah tidak dikenal.", "Unknown command."))
         }
     }
 

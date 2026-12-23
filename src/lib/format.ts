@@ -1,4 +1,5 @@
-import type { Meeting } from "./types";
+import { uiLang } from "./i18n";
+import type { Lang, Meeting } from "./types";
 
 /** 75 -> "01:15", 3725 -> "1:02:05". */
 export function formatClock(totalSeconds: number): string {
@@ -11,45 +12,63 @@ export function formatClock(totalSeconds: number): string {
   return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
-/** 3725 -> "1 jam 2 menit". */
-export function formatDuration(totalSeconds: number): string {
+/** "01:15" -> 75, "[1:02:05]" -> 3725. Null when the text holds no clock time. */
+export function parseClock(text: string): number | null {
+  const match = /(?:(\d{1,2}):)?(\d{1,3}):(\d{2})/.exec(text);
+  if (!match) return null;
+  return Number(match[1] ?? 0) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+/** 3725 -> "1 jam 2 menit" or "1 hr 2 min". */
+export function formatDuration(totalSeconds: number, lang: Lang = uiLang()): string {
+  const en = lang === "en";
   const minutes = Math.round(totalSeconds / 60);
-  if (minutes <= 0) return totalSeconds > 0 ? "Kurang dari 1 menit" : "Belum ada";
+  if (minutes <= 0) {
+    if (totalSeconds > 0) return en ? "Under 1 min" : "Kurang dari 1 menit";
+    return en ? "None yet" : "Belum ada";
+  }
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m} menit`;
-  return m === 0 ? `${h} jam` : `${h} jam ${m} menit`;
+  const hours = en ? `${h} hr` : `${h} jam`;
+  const rest = en ? `${m} min` : `${m} menit`;
+  if (h === 0) return rest;
+  return m === 0 ? hours : `${hours} ${rest}`;
 }
 
-const MONTHS = [
-  "Januari",
-  "Februari",
-  "Maret",
-  "April",
-  "Mei",
-  "Juni",
-  "Juli",
-  "Agustus",
-  "September",
-  "Oktober",
-  "November",
-  "Desember",
-];
-const DAYS = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+const MONTHS: Record<Lang, string[]> = {
+  id: ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"],
+  en: ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+};
+const DAYS: Record<Lang, string[]> = {
+  id: ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"],
+  en: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"],
+};
 
 /** "2026-11-14" -> "Sabtu, 14 November 2026". Parsed by hand so the result never shifts with the time zone. */
-export function formatDate(iso: string, withDay = true): string {
+export function formatDate(iso: string, withDay = true, lang: Lang = uiLang()): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
-  if (!match) return iso || "Tanggal belum diisi";
+  if (!match) return iso || (lang === "en" ? "No date yet" : "Tanggal belum diisi");
   const [, y, m, d] = match;
   const date = new Date(Number(y), Number(m) - 1, Number(d));
-  const text = `${Number(d)} ${MONTHS[Number(m) - 1]} ${y}`;
-  return withDay ? `${DAYS[date.getDay()]}, ${text}` : text;
+  const text = `${Number(d)} ${MONTHS[lang][Number(m) - 1]} ${y}`;
+  return withDay ? `${DAYS[lang][date.getDay()]}, ${text}` : text;
 }
 
-export function formatTimeRange(meeting: Pick<Meeting, "startTime" | "endTime">): string {
+/** "2026-11-14" -> "November 2026", the heading a meeting is listed under. */
+export function formatMonth(iso: string, lang: Lang = uiLang()): string {
+  const match = /^(\d{4})-(\d{2})/.exec(iso);
+  return match ? `${MONTHS[lang][Number(match[2]) - 1]} ${match[1]}` : lang === "en" ? "No date" : "Tanpa tanggal";
+}
+
+export function formatTimeRange(meeting: Pick<Meeting, "startTime" | "endTime">, lang: Lang = uiLang()): string {
   if (!meeting.startTime) return "";
-  return meeting.endTime ? `${meeting.startTime} sampai ${meeting.endTime}` : meeting.startTime;
+  return meeting.endTime ? `${meeting.startTime} ${lang === "en" ? "to" : "sampai"} ${meeting.endTime}` : meeting.startTime;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
+  if (bytes >= 1024 * 1024) return `${Math.round(bytes / 1024 / 1024)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 export function todayISO(now = new Date()): string {

@@ -1,5 +1,6 @@
 import { formatClock } from "./format";
 import { uid, type Segment } from "./types";
+import { t } from "./i18n";
 
 const TIME = String.raw`(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?`;
 const CUE_LINE = new RegExp(String.raw`^\s*${TIME}\s*-->\s*${TIME}`);
@@ -132,12 +133,16 @@ export function mergeSegments(segments: Segment[], maxChars = 700): Segment[] {
   return merged;
 }
 
+/** Paragraphs from speech recognition stay short, so every time in the margin points close to its words. */
+const SPOKEN_PARAGRAPH = 280;
+
 /** Turns timed text from a speech engine into transcript paragraphs, shifted by `offset` seconds. */
 export function fromTimedText(items: { start: number; text: string }[], offset = 0): Segment[] {
   return mergeSegments(
     items
       .map((item) => ({ id: uid(), start: Math.round((offset + item.start) * 10) / 10, speaker: "", text: item.text.trim() }))
       .filter((segment) => segment.text),
+    SPOKEN_PARAGRAPH,
   );
 }
 
@@ -146,7 +151,7 @@ export async function docxToText(data: ArrayBuffer): Promise<string> {
   const { default: JSZip } = await import("jszip");
   const zip = await JSZip.loadAsync(data);
   const file = zip.file("word/document.xml");
-  if (!file) throw new Error("Berkas Word ini tidak berisi dokumen yang bisa dibaca.");
+  if (!file) throw new Error(t("Berkas Word ini tidak berisi dokumen yang bisa dibaca.", "This Word file holds no readable document."));
   const xml = await file.async("string");
   const paragraphs = xml.split(/<\/w:p>/);
   const lines: string[] = [];

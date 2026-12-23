@@ -1,7 +1,7 @@
 import PptxGenJS from "pptxgenjs";
 import { APP_CREDIT, APP_NAME, BRAND } from "../brand";
 import { fitBox } from "../images";
-import { metaRows, namedAttendees, subtitleLine, type ExportBundle, type ExportImage } from "./common";
+import { labeler, metaRows, namedAttendees, subtitleLine, withClock, type ExportBundle, type ExportImage } from "./common";
 
 /** 16:9 widescreen, in inches. */
 const W = 13.333;
@@ -115,11 +115,13 @@ function cols(...shares: number[]): number[] {
 
 export function buildPptx(bundle: ExportBundle): PptxGenJS {
   const { meeting, images, visual, drawings, organization } = bundle;
+  const lang = bundle.language ?? "id";
+  const L = labeler(lang);
   const minutes = meeting.minutes;
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE";
-  pptx.title = `Notulen rapat: ${meeting.title}`;
-  pptx.subject = "Notulen rapat";
+  pptx.title = `${L("Notulen rapat", "Meeting minutes")}: ${meeting.title}`;
+  pptx.subject = L("Notulen rapat", "Meeting minutes");
   pptx.author = meeting.notetaker || APP_NAME;
   pptx.company = organization || APP_CREDIT;
   pptx.theme = { headFontFace: FONT, bodyFontFace: FONT };
@@ -133,7 +135,7 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
       { rect: { x: LEFT, y: 1.36, w: CONTENT_W, h: 0.02, fill: { color: BRAND.border } } },
       {
         text: {
-          text: `Notulen rapat  |  ${meeting.title}`,
+          text: `${L("Notulen rapat", "Meeting minutes")}  |  ${meeting.title}`,
           options: { x: LEFT, y: H - 0.5, w: CONTENT_W - 1, h: 0.3, fontFace: FONT, fontSize: 10, color: BRAND.textMuted },
         },
       },
@@ -145,20 +147,20 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
   const cover = pptx.addSlide();
   cover.background = { color: BRAND.blue };
   cover.addShape(pptx.ShapeType.rect, { x: 0, y: H - 0.28, w: W, h: 0.28, fill: { color: BRAND.orange }, line: { color: BRAND.orange, width: 0 } });
-  cover.addText("Notulen rapat", { x: 0.9, y: 1.5, w: W - 1.8, h: 0.5, fontFace: FONT, fontSize: 20, color: "C9DCEE" });
+  cover.addText(L("Notulen rapat", "Meeting minutes"), { x: 0.9, y: 1.5, w: W - 1.8, h: 0.5, fontFace: FONT, fontSize: 20, color: "C9DCEE" });
   cover.addText(meeting.title, { x: 0.9, y: 2.05, w: W - 1.8, h: 2.1, fontFace: FONT, fontSize: 44, bold: true, color: BRAND.white, valign: "top", fit: "shrink" });
   cover.addShape(pptx.ShapeType.rect, { x: 0.9, y: 4.35, w: 1.4, h: 0.07, fill: { color: BRAND.orange }, line: { color: BRAND.orange, width: 0 } });
-  cover.addText(subtitleLine(meeting), { x: 0.9, y: 4.6, w: W - 1.8, h: 0.45, fontFace: FONT, fontSize: 18, color: BRAND.white });
-  const coverLines = [meeting.location, organization, meeting.organizer ? `Pemimpin rapat: ${meeting.organizer}` : ""].filter(Boolean);
+  cover.addText(subtitleLine(meeting, lang), { x: 0.9, y: 4.6, w: W - 1.8, h: 0.45, fontFace: FONT, fontSize: 18, color: BRAND.white });
+  const coverLines = [meeting.location, organization, meeting.organizer ? `${L("Pemimpin rapat", "Chaired by")}: ${meeting.organizer}` : ""].filter(Boolean);
   if (coverLines.length > 0) {
     cover.addText(coverLines.join("\n"), { x: 0.9, y: 5.1, w: W - 1.8, h: 1.2, fontFace: FONT, fontSize: 14, color: "C9DCEE", valign: "top" });
   }
 
   // Details.
-  const details = contentSlide(pptx, "Detail rapat");
+  const details = contentSlide(pptx, L("Detail rapat", "Meeting details"));
   addTable(
     details,
-    metaRows(meeting).map(([label, value]) => [
+    metaRows(meeting, lang).map(([label, value]) => [
       { text: label, options: { bold: true, color: BRAND.ink, fill: { color: BRAND.blueSoft }, fontFace: FONT, fontSize: 14 } },
       { text: value, options: { color: BRAND.ink, fontFace: FONT, fontSize: 14 } },
     ]),
@@ -167,13 +169,13 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
 
   if (minutes) {
     if (minutes.topic || minutes.opening) {
-      const opening = contentSlide(pptx, "Pembukaan");
+      const opening = contentSlide(pptx, L("Pembukaan", "Opening"));
       let y = BODY_TOP;
       if (minutes.topic) {
         opening.addShape(pptx.ShapeType.rect, { x: LEFT, y, w: 0.08, h: 1.0, fill: { color: BRAND.orange }, line: { color: BRAND.orange, width: 0 } });
         opening.addText(
           [
-            { text: "Topik", options: { fontSize: 13, color: BRAND.textSecondary, breakLine: true } },
+            { text: L("Topik", "Topic"), options: { fontSize: 13, color: BRAND.textSecondary, breakLine: true } },
             { text: minutes.topic, options: { fontSize: 22, bold: true, color: BRAND.ink } },
           ],
           { x: LEFT + 0.25, y, w: CONTENT_W - 0.25, h: 1.0, fontFace: FONT, valign: "middle", fit: "shrink" },
@@ -184,12 +186,12 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
     }
 
     chunkByLines(minutes.objectives, 20, CONTENT_W, 11).forEach((page, index) => {
-      const slide = contentSlide(pptx, index === 0 ? "Tujuan" : "Tujuan (lanjutan)");
+      const slide = contentSlide(pptx, index === 0 ? L("Tujuan", "Objectives") : L("Tujuan (lanjutan)", "Objectives (continued)"));
       slide.addText(bullets(page, 20), { x: LEFT, y: BODY_TOP, w: CONTENT_W, h: BODY_H, fontFace: FONT, valign: "top" });
     });
 
     minutes.discussion.forEach((item, index) => {
-      const title = `${index + 1}. ${item.heading || "Pembahasan"}`;
+      const title = `${index + 1}. ${item.heading || L("Pembahasan", "Discussion")}`;
       const summaryLines = item.summary ? linesFor(item.summary, 16, CONTENT_W) : 0;
       const summaryH = item.summary ? Math.min(2.6, 0.3 + summaryLines * 0.3) : 0;
       const firstPageLines = Math.max(3, Math.floor((BODY_H - summaryH) / 0.36));
@@ -213,13 +215,13 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
         first.addText(bullets(pages[0], 16), { x: LEFT, y: BODY_TOP + summaryH + 0.1, w: CONTENT_W, h: BODY_H - summaryH - 0.1, fontFace: FONT, valign: "top" });
       }
       pages.slice(1).forEach((page) => {
-        const more = contentSlide(pptx, `${title} (lanjutan)`);
+        const more = contentSlide(pptx, `${title} (${L("lanjutan", "continued")})`);
         more.addText(bullets(page, 16), { x: LEFT, y: BODY_TOP, w: CONTENT_W, h: BODY_H, fontFace: FONT, valign: "top" });
       });
     });
 
-    chunkByLines(minutes.decisions, 18, CONTENT_W, 12).forEach((page, pageIndex, pages) => {
-      const slide = contentSlide(pptx, pageIndex === 0 ? "Keputusan" : "Keputusan (lanjutan)");
+    chunkByLines(minutes.decisions.map((item, index) => withClock(item, minutes.decisionTimes?.[index])), 18, CONTENT_W, 12).forEach((page, pageIndex, pages) => {
+      const slide = contentSlide(pptx, pageIndex === 0 ? L("Keputusan", "Decisions") : L("Keputusan (lanjutan)", "Decisions (continued)"));
       const offset = pages.slice(0, pageIndex).reduce((sum, p) => sum + p.length, 0);
       slide.addText(
         page.map((text, i) => ({
@@ -231,25 +233,30 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
     });
 
     chunk(minutes.actionItems, 7).forEach((page, pageIndex) => {
-      const slide = contentSlide(pptx, pageIndex === 0 ? "Tindak lanjut" : "Tindak lanjut (lanjutan)");
+      const slide = contentSlide(pptx, pageIndex === 0 ? L("Tindak lanjut", "Follow-ups") : L("Tindak lanjut (lanjutan)", "Follow-ups (continued)"));
       addTable(
         slide,
         [
-          [headerCell("No"), headerCell("Tugas"), headerCell("Penanggung jawab"), headerCell("Tenggat")],
-          ...page.map((item, i) => [bodyCell(String(pageIndex * 7 + i + 1), "center"), bodyCell(item.task), bodyCell(item.owner || "-"), bodyCell(item.due || "-")]),
+          [headerCell(L("No", "No.")), headerCell(L("Tugas", "Task")), headerCell(L("Penanggung jawab", "Owner")), headerCell(L("Tenggat", "Due"))],
+          ...page.map((item, i) => [bodyCell(String(pageIndex * 7 + i + 1), "center"), bodyCell(withClock(item.task, item.at)), bodyCell(item.owner || "-"), bodyCell(item.due || "-")]),
         ],
         cols(0.7, 6.3, 2.6, 2),
       );
     });
 
+    chunkByLines((minutes.openQuestions ?? []).map((item) => withClock(item.text, item.at)), 18, CONTENT_W, 12).forEach((page, index) => {
+      const slide = contentSlide(pptx, index === 0 ? L("Pertanyaan terbuka", "Open questions") : L("Pertanyaan terbuka (lanjutan)", "Open questions (continued)"));
+      slide.addText(bullets(page, 18), { x: LEFT, y: BODY_TOP, w: CONTENT_W, h: BODY_H, fontFace: FONT, valign: "top" });
+    });
+
     if (minutes.summary) {
-      const slide = contentSlide(pptx, "Rangkuman");
+      const slide = contentSlide(pptx, L("Rangkuman", "Summary"));
       paragraph(slide, minutes.summary, BODY_TOP, BODY_H, 20);
     }
   }
 
   if (visual) {
-    const slide = contentSlide(pptx, "Ringkasan visual");
+    const slide = contentSlide(pptx, L("Ringkasan visual", "Visual summary"));
     addPicture(slide, visual, { x: LEFT, y: BODY_TOP, w: CONTENT_W, h: BODY_H });
   }
 
@@ -262,10 +269,10 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
   // A drawing's caption starts with its title, which becomes the slide title.
   const pictureSlides = [
     ...drawings.map((image, index) => {
-      const [title, ...rest] = (image.caption || `Ilustrasi ${index + 1}`).split(". ");
+      const [title, ...rest] = (image.caption || `${L("Ilustrasi", "Illustration")} ${index + 1}`).split(". ");
       return captioned(title, image, rest.join(". ") || title);
     }),
-    ...images.map((image, index) => captioned(images.length > 1 ? `Dokumentasi ${index + 1}` : "Dokumentasi", image, image.caption || image.name)),
+    ...images.map((image, index) => captioned(images.length > 1 ? `${L("Dokumentasi", "Pictures")} ${index + 1}` : L("Dokumentasi", "Pictures"), image, image.caption || image.name)),
   ];
 
   pictureSlides.forEach(({ slide, text }) => {
@@ -284,17 +291,17 @@ export function buildPptx(bundle: ExportBundle): PptxGenJS {
   });
 
   chunk(namedAttendees(meeting), 10).forEach((page, pageIndex) => {
-    const slide = contentSlide(pptx, pageIndex === 0 ? "Daftar hadir" : "Daftar hadir (lanjutan)");
+    const slide = contentSlide(pptx, pageIndex === 0 ? L("Daftar hadir", "Attendance") : L("Daftar hadir (lanjutan)", "Attendance (continued)"));
     addTable(
       slide,
       [
-        [headerCell("No"), headerCell("Nama"), headerCell("Jabatan atau peran"), headerCell("Instansi"), headerCell("Kehadiran")],
+        [headerCell(L("No", "No.")), headerCell(L("Nama", "Name")), headerCell(L("Jabatan atau peran", "Role")), headerCell(L("Instansi", "Organization")), headerCell(L("Kehadiran", "Attendance"))],
         ...page.map((attendee, i) => [
           bodyCell(String(pageIndex * 10 + i + 1), "center"),
           bodyCell(attendee.name),
           bodyCell(attendee.role || "-"),
           bodyCell(attendee.org || "-"),
-          bodyCell(attendee.present ? "Hadir" : "Tidak hadir"),
+          bodyCell(attendee.present ? L("Hadir", "Present") : L("Tidak hadir", "Absent")),
         ]),
       ],
       cols(0.7, 3.6, 3, 2.8, 1.5),

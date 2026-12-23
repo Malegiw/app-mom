@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from "dexie";
 import { nowHHMM, todayISO } from "./format";
 import { uid, type Asset, type Lang, type Mark, type Meeting, type Platform, type Segment } from "./types";
+import { untitled } from "./i18n";
 
 /** Everything stays on the device: meetings, audio, and pictures live in the browser's IndexedDB. */
 class NotulaDB extends Dexie {
@@ -33,7 +34,7 @@ export async function createMeeting(input: NewMeetingInput): Promise<Meeting> {
   const now = Date.now();
   const meeting: Meeting = {
     id: uid(),
-    title: input.title.trim() || "Rapat tanpa judul",
+    title: input.title.trim() || untitled(),
     date: input.date || todayISO(),
     startTime: input.startTime ?? nowHHMM(),
     endTime: "",
@@ -55,6 +56,20 @@ export async function createMeeting(input: NewMeetingInput): Promise<Meeting> {
 
 export async function updateMeeting(id: string, patch: Partial<Omit<Meeting, "id">>): Promise<void> {
   await db.meetings.update(id, { ...patch, updatedAt: Date.now() });
+}
+
+/**
+ * Changes one part of a meeting in place. Reading and writing happen in one step, so an edit made
+ * during a recording never undoes the words that arrived in the meantime.
+ */
+export async function editMeeting(id: string, change: (meeting: Meeting) => void): Promise<void> {
+  await db.meetings
+    .where("id")
+    .equals(id)
+    .modify((meeting) => {
+      change(meeting);
+      meeting.updatedAt = Date.now();
+    });
 }
 
 export async function deleteMeeting(id: string): Promise<void> {

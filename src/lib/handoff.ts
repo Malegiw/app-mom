@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { meetingBrief, systemPrompt, type GeneratedMinutesWithVisuals } from "./minutesPrompt";
-import type { Lang, Meeting } from "./types";
+import { t } from "./i18n";
+import { CitedSchema, meetingBrief, systemPrompt, type GeneratedMinutesWithVisuals } from "./minutesPrompt";
+import type { DetailLevel, Lang, Meeting } from "./types";
 
 /**
  * The subscription path. Claude subscriptions (Pro, Max) cannot be used by an app through the API,
@@ -9,14 +10,16 @@ import type { Lang, Meeting } from "./types";
  */
 
 const text = z.string().default("");
+const time = z.string().nullish().catch("").transform((value) => value ?? "");
 const lenient = z.object({
   title: text,
   topic: text,
   opening: text,
   objectives: z.array(z.string()).default([]),
-  discussion: z.array(z.object({ heading: text, summary: text, points: z.array(z.string()).default([]) })).default([]),
-  decisions: z.array(z.string()).default([]),
-  actionItems: z.array(z.object({ task: text, owner: text, due: text })).default([]),
+  discussion: z.array(z.object({ heading: text, at: time, summary: text, points: z.array(CitedSchema).default([]) })).default([]),
+  decisions: z.array(CitedSchema).default([]),
+  actionItems: z.array(z.object({ task: text, owner: text, due: text, at: time })).default([]),
+  openQuestions: z.array(CitedSchema).default([]),
   summary: text,
   attendees: z.array(z.object({ name: text, role: text })).default([]),
   imageCaptions: z.array(z.object({ index: z.number(), caption: text })).default([]),
@@ -30,9 +33,10 @@ const REPLY_FORMAT = `Reply with a single JSON object and nothing else: no intro
   "topic": "",
   "opening": "",
   "objectives": [""],
-  "discussion": [{ "heading": "", "summary": "", "points": [""] }],
-  "decisions": [""],
-  "actionItems": [{ "task": "", "owner": "", "due": "" }],
+  "discussion": [{ "heading": "", "at": "", "summary": "", "points": [{ "text": "", "at": "" }] }],
+  "decisions": [{ "text": "", "at": "" }],
+  "actionItems": [{ "task": "", "owner": "", "due": "", "at": "" }],
+  "openQuestions": [{ "text": "", "at": "" }],
   "summary": "",
   "attendees": [{ "name": "", "role": "" }],
   "imageCaptions": [],
@@ -44,9 +48,9 @@ No pictures are attached in this conversation, so "imageCaptions" must be an emp
 export class HandoffError extends Error {}
 
 /** One message to paste into claude.ai: the instructions, the meeting, and how to answer. */
-export function buildHandoffPrompt(meeting: Meeting, language: Lang): string {
-  if (meeting.segments.length === 0) throw new HandoffError("Transkrip masih kosong. Rekam, impor, atau tempel transkrip lebih dulu.");
-  return `${systemPrompt(language, true)}\n\n${REPLY_FORMAT}\n\n${meetingBrief(meeting, 0)}`;
+export function buildHandoffPrompt(meeting: Meeting, language: Lang, detail: DetailLevel = "standard"): string {
+  if (meeting.segments.length === 0) throw new HandoffError(t("Transkrip masih kosong. Rekam, impor, atau tempel transkrip lebih dulu.", "The transcript is still empty. Record, import, or paste one first."));
+  return `${systemPrompt(language, true, detail)}\n\n${REPLY_FORMAT}\n\n${meetingBrief(meeting, 0)}`;
 }
 
 /** Finds the JSON object in whatever the person pasted: a bare object, a code block, or text around it. */
@@ -59,19 +63,19 @@ function extractJson(raw: string): string | null {
 }
 
 export function parseHandoffReply(raw: string): GeneratedMinutesWithVisuals {
-  if (!raw.trim()) throw new HandoffError("Tempel jawaban Claude di kolom itu lebih dulu.");
+  if (!raw.trim()) throw new HandoffError(t("Tempel jawaban Claude di kolom itu lebih dulu.", "Paste Claude's answer into that field first."));
   const json = extractJson(raw);
-  if (!json) throw new HandoffError("Tidak ada data notulen di teks itu. Salin seluruh jawaban Claude, termasuk tanda kurung kurawal di awal dan akhir.");
+  if (!json) throw new HandoffError(t("Tidak ada data notulen di teks itu. Salin seluruh jawaban Claude, termasuk tanda kurung kurawal di awal dan akhir.", "That text holds no minutes. Copy Claude's whole answer, including the curly brackets at the start and end."));
   let data: unknown;
   try {
     data = JSON.parse(json);
   } catch {
-    throw new HandoffError("Jawaban Claude terpotong atau formatnya rusak. Minta Claude mengirim ulang JSON-nya, lalu salin seluruhnya.");
+    throw new HandoffError(t("Jawaban Claude terpotong atau formatnya rusak. Minta Claude mengirim ulang JSON-nya, lalu salin seluruhnya.", "Claude's answer is cut off or malformed. Ask Claude to send the JSON again, then copy all of it."));
   }
   const parsed = lenient.safeParse(data);
-  if (!parsed.success) throw new HandoffError("Isi jawaban tidak sesuai format notulen. Minta Claude mengikuti format JSON yang diminta.");
+  if (!parsed.success) throw new HandoffError(t("Isi jawaban tidak sesuai format notulen. Minta Claude mengikuti format JSON yang diminta.", "The answer does not follow the minutes format. Ask Claude to use the JSON format in the prompt."));
   const result = parsed.data;
   const empty = !result.topic && !result.opening && !result.summary && result.discussion.length === 0 && result.decisions.length === 0;
-  if (empty) throw new HandoffError("Jawaban Claude tidak berisi notulen. Periksa bahwa yang disalin adalah jawaban terakhir.");
+  if (empty) throw new HandoffError(t("Jawaban Claude tidak berisi notulen. Periksa bahwa yang disalin adalah jawaban terakhir.", "Claude's answer holds no minutes. Check that you copied the latest answer."));
   return { ...result, imageCaptions: [] };
 }

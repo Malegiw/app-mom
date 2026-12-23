@@ -33,8 +33,24 @@ const VERSION = JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")
 const LAN = process.argv.includes("--lan") || process.env.NOTULA_LAN === "1";
 const TMP = mkdtempSync(path.join(os.tmpdir(), "notula-"));
 const TAILSCALE = process.argv.includes("--tailscale") || process.env.NOTULA_TAILSCALE === "1";
-const TS = TAILSCALE ? await tailscaleInfo() : { hosts: [], owner: "" };
-const TS_HOSTS = new Set(TS.hosts);
+
+/** What is known about Tailscale. It often starts after the engine does, so this is looked up again. */
+let tailscale = { hosts: [], owner: "", state: "off" };
+let tailscaleLook = null;
+let tailscaleLookedAt = 0;
+function lookForTailscale(maxAgeMs = 0) {
+  if (!TAILSCALE || Date.now() - tailscaleLookedAt < maxAgeMs) return Promise.resolve();
+  tailscaleLook ??= tailscaleInfo().then((found) => {
+    // While Tailscale is off it may not tell its name. The name and owner go together, so both stay.
+    tailscale = found.hosts.length > 0 ? found : { ...tailscale, state: found.state };
+    tailscaleLookedAt = Date.now();
+    tailscaleLook = null;
+  });
+  return tailscaleLook;
+}
+await lookForTailscale();
+if (TAILSCALE) setInterval(() => void lookForTailscale(tailscale.state === "running" ? 10 * 60_000 : 0), 60_000).unref();
+
 const ACCESS_CODE = LAN || TAILSCALE ? loadAccessCode() : "";
 
 const MAX_AUDIO_BYTES = 2 * 1024 ** 3;
@@ -65,7 +81,7 @@ const networkNames = () => new Set([localHostname().toLowerCase(), os.hostname()
  */
 function hostAllowed(req, mode) {
   const name = hostnameOf(req.headers.host);
-  if (mode === "tailscale") return TS_HOSTS.has(name);
+  if (mode === "tailscale") return tailscale.hosts.includes(name);
   return LOOPBACK.has(name) || (mode === "lan" && networkNames().has(name));
 }
 
@@ -80,7 +96,7 @@ function originAllowed(origin, mode) {
   // Pages served from this computer: the engine itself, or a development server.
   if (url.protocol === "http:" && LOOPBACK.has(url.hostname)) return true;
   // The app as this engine serves it over Wi-Fi.
-  if (mode === "tailscale") return url.protocol === "https:" && TS_HOSTS.has(url.hostname);
+  if (mode === "tailscale") return url.protocol === "https:" && tailscale.hosts.includes(url.hostname);
   return mode === "lan" && url.protocol === "https:" && networkNames().has(url.hostname) && Number(url.port) === LAN_PORT;
 }
 
@@ -92,8 +108,8 @@ const LOCAL_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
  * it names the person who is signed in on the device. Only the engine's owner is let in this way.
  */
 function ownerIdentified(req, mode) {
-  if (mode !== "tailscale" || !TS.owner || !LOCAL_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
-  return String(req.headers["tailscale-user-login"] ?? "").trim().toLowerCase() === TS.owner;
+  if (mode !== "tailscale" || !tailscale.owner || !LOCAL_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
+  return String(req.headers["tailscale-user-login"] ?? "").trim().toLowerCase() === tailscale.owner;
 }
 
 function codeMatches(header = "") {
@@ -228,7 +244,7 @@ async function handleClaude(req, res) {
 
 function lanUrls() {
   const wifi = LAN ? [`https://${localHostname()}:${LAN_PORT}`, ...lanAddresses().map((address) => `https://${address}:${LAN_PORT}`)] : [];
-  return [...[...TS_HOSTS].map((host) => `https://${host}`), ...wifi];
+  return [...tailscale.hosts.map((host) => `https://${host}`), ...wifi];
 }
 
 async function handleHealth(res, { authorized }) {
@@ -356,7 +372,10 @@ function makeHandler(mode) {
       if (url.pathname === "/api/pairing" && req.method === "GET") {
         // Shown in the app's settings on this computer, so a phone can be paired without the terminal.
         if (lan) sendJson(res, 403, { error: "Hanya tersedia di komputer mesin." });
-        else sendJson(res, 200, { enabled: LAN || TAILSCALE, code: ACCESS_CODE, urls: lanUrls() });
+        else {
+          await lookForTailscale(5_000);
+          sendJson(res, 200, { enabled: LAN || TAILSCALE, code: ACCESS_CODE, urls: lanUrls(), tailscale: tailscale.state });
+        }
         return;
       }
       if (url.pathname === "/api/transcribe" && req.method === "POST") {
@@ -384,7 +403,12 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exi
 
 const localHandler = makeHandler("local");
 const tailscaleHandler = makeHandler("tailscale");
-const local = createHttpServer((req, res) => (TAILSCALE && TS_HOSTS.has(hostnameOf(req.headers.host)) ? tailscaleHandler(req, res) : localHandler(req, res)));
+const local = createHttpServer(async (req, res) => {
+  const name = hostnameOf(req.headers.host);
+  // The first phone to call after a restart may come before the next look.
+  if (TAILSCALE && name.endsWith(".ts.net") && !tailscale.hosts.includes(name)) await lookForTailscale(10_000);
+  return TAILSCALE && tailscale.hosts.includes(name) ? tailscaleHandler(req, res) : localHandler(req, res);
+});
 local.on("error", (error) => {
   if (error.code === "EADDRINUSE") console.error(`Port ${PORT} sedang dipakai. Mesin Notula mungkin sudah berjalan: buka http://localhost:${PORT}`);
   else console.error(error.message);
@@ -398,10 +422,11 @@ local.listen(PORT, "127.0.0.1", async () => {
   console.log(`  Transkripsi (Whisper): ${whisper.ready ? "siap" : whisper.installed ? "model belum diunduh" : "whisper.cpp belum terpasang"}`);
   console.log(`  Claude Code          : ${!claude.installed ? "belum terpasang" : claude.loggedIn ? `masuk, paket ${claude.plan || "tidak diketahui"}` : "belum masuk (jalankan `claude`, lalu /login)"}`);
   if (TAILSCALE) {
-    if (TS_HOSTS.size === 0) console.log("  Dari mana saja       : Tailscale tidak ditemukan atau belum masuk. Pasang dan masuk ke Tailscale, lalu jalankan ulang.");
+    if (tailscale.hosts.length === 0) console.log("  Dari mana saja       : Tailscale belum ditemukan atau belum masuk. Mesin mencarinya lagi setiap menit.");
     else {
-      for (const host of TS_HOSTS) console.log(`  Dari mana saja       : https://${host}`);
+      for (const host of tailscale.hosts) console.log(`  Dari mana saja       : https://${host}`);
       console.log(`  Kode akses           : ${ACCESS_CODE}`);
+      if (tailscale.state !== "running") console.log("  Tailscale sedang mati. Nyalakan agar alamat itu bisa dibuka.");
       console.log(`  Jika alamat itu belum menjawab, jalankan sekali: tailscale serve --bg ${PORT}`);
     }
   }

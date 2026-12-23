@@ -4,6 +4,7 @@ import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useRedu
 import { X } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./toast.module.css";
+import { t } from "@/lib/i18n";
 export interface ToastProps { title: string; description?: string; open?: boolean; onOpenChange?: (open: boolean) => void; duration?: number; }
 
 const subscribeHydration = () => () => {};
@@ -144,7 +145,7 @@ export default function Toast({ title, description, open = true, onOpenChange, d
         <button
           className={styles.close}
           type="button"
-          aria-label="Tutup pemberitahuan"
+          aria-label={t("Tutup pemberitahuan", "Dismiss notification")}
           onClick={() => dismiss(0)}
         >
           <X width={16} height={16} strokeWidth={2} aria-hidden="true" />

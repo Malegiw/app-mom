@@ -12,14 +12,15 @@ const APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale";
  * name, so a phone or tablet anywhere in the world can reach it without opening the router.
  * Also returns the Tailscale account that owns this computer. Requests that `tailscale serve` has
  * identified as coming from that account need no access code.
+ * `state` is "running", "stopped" (installed, but off or signed out) or "missing".
  * NOTULA_TAILSCALE_HOST and NOTULA_TAILSCALE_OWNER override the lookup (host names are comma separated).
  */
 export async function tailscaleInfo() {
   const override = (process.env.NOTULA_TAILSCALE_HOST || "").split(",").map((name) => name.trim().toLowerCase()).filter(Boolean);
   const owner = (process.env.NOTULA_TAILSCALE_OWNER || "").trim().toLowerCase();
-  if (override.length > 0) return { hosts: override, owner };
+  if (override.length > 0) return { hosts: override, owner, state: "running" };
   const cli = findBinary("tailscale") || (existsSync(APP_CLI) ? APP_CLI : null);
-  if (!cli) return { hosts: [], owner: "" };
+  if (!cli) return { hosts: [], owner: "", state: "missing" };
   try {
     const { stdout } = await run(cli, ["status", "--json"], { timeout: 8000 });
     const status = JSON.parse(stdout);
@@ -29,8 +30,10 @@ export async function tailscaleInfo() {
     return {
       hosts: typeof name === "string" && name ? [name.replace(/\.$/, "").toLowerCase()] : [],
       owner: typeof login === "string" ? login.toLowerCase() : "",
+      state: status?.BackendState === "Running" ? "running" : "stopped",
     };
   } catch {
-    return { hosts: [], owner: "" };
+    // The app is installed but does not answer, as in the first moments after the computer starts.
+    return { hosts: [], owner: "", state: "stopped" };
   }
 }

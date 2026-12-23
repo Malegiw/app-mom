@@ -1,4 +1,5 @@
 import { canvasToBlob } from "./images";
+import { t } from "./i18n";
 
 /**
  * Pictures that Claude draws for the minutes arrive as SVG text. Before one is shown or exported
@@ -71,7 +72,7 @@ export async function rasterizeSvg(svg: string): Promise<{ blob: Blob; width: nu
     canvas.width = VISUAL_WIDTH;
     canvas.height = VISUAL_HEIGHT;
     const context = canvas.getContext("2d");
-    if (!context) throw new Error("Browser ini tidak bisa menggambar.");
+    if (!context) throw new Error(t("Browser ini tidak bisa menggambar.", "This browser cannot draw pictures."));
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, VISUAL_WIDTH, VISUAL_HEIGHT);
     context.drawImage(image, 0, 0, VISUAL_WIDTH, VISUAL_HEIGHT);

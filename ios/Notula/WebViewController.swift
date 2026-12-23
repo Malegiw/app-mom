@@ -65,12 +65,12 @@ final class WebViewController: UIViewController {
 
     private func buildOfflineNotice() {
         let label = UILabel()
-        label.text = "Notula belum bisa dibuka. Periksa koneksi internet, lalu coba lagi."
+        label.text = say("Notula belum bisa dibuka. Periksa koneksi internet, lalu coba lagi.", "Notula cannot be opened yet. Check the internet connection, then try again.")
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = .preferredFont(forTextStyle: .body)
         label.adjustsFontForContentSizeCategory = true
-        let button = UIButton(configuration: .filled(), primaryAction: UIAction(title: "Coba lagi") { [weak self] _ in
+        let button = UIButton(configuration: .filled(), primaryAction: UIAction(title: say("Coba lagi", "Try again")) { [weak self] _ in
             guard let self else { return }
             self.offline.isHidden = true
             self.webView.load(URLRequest(url: self.home))

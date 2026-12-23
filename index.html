@@ -1,9 +1,10 @@
 <!doctype html>
-<html lang="id" data-accent="blue">
+<html lang="id" data-theme="light" data-accent="blue">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#0f4c81" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Notula by YMD" />
     <meta
@@ -13,6 +14,22 @@
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <title>Notula by YMD</title>
+    <script>
+      // Colors and language before the first paint. src/lib/appearance.ts keeps them current afterwards.
+      (function () {
+        var s = {};
+        try {
+          s = JSON.parse(localStorage.getItem("notula.settings.v1") || "{}") || {};
+        } catch (e) {}
+        var root = document.documentElement;
+        var dark = s.theme === "dark" || (s.theme !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+        root.dataset.theme = dark ? "dark" : "light";
+        if (["blue", "teal", "green", "plum", "coffee", "graphite"].indexOf(s.palette) >= 0) root.dataset.accent = s.palette;
+        if (s.readingSize) root.dataset.reading = s.readingSize;
+        if (s.uiLanguage === "en") root.lang = "en";
+        document.querySelector('meta[name="theme-color"]').setAttribute("content", dark ? "#14171c" : "#ffffff");
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

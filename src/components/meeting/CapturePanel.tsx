@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Mic, Pause, Play, Square, Upload } from "lucide-react";
+import { Mic, Pause, PictureInPicture2, Play, Square, Upload } from "lucide-react";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { Progress } from "@/components/arc/progress/progress";
@@ -9,37 +9,163 @@ import { Select } from "@/components/arc/select/select";
 import { Switch } from "@/components/arc/switch/switch";
 import { TextShimmer } from "@/components/arc/text-shimmer/text-shimmer";
 import { Textarea } from "@/components/arc/textarea/textarea";
-import { appendSegments } from "@/lib/db";
+import { LiveLine } from "@/components/recorder/LiveLine";
+import { MarkButtons } from "@/components/recorder/MarkButtons";
+import { canFloat } from "@/components/recorder/MiniWindow";
+import { liveModeFor, useRecorder } from "@/components/recorder/RecorderProvider";
+import type { Recorder } from "@/components/recorder/useRecorder";
 import { useEngine } from "@/lib/engine";
-import { cancelImport, clearImport, startImport, useImportJobs } from "@/lib/importJobs";
-import { formatClock } from "@/lib/format";
+import { formatBytes, formatClock } from "@/lib/format";
+import { t } from "@/lib/i18n";
+import { addTranscript, cancelImport, clearImport, startImport, useImportJobs } from "@/lib/importJobs";
+import { pickProvider } from "@/lib/minutesJobs";
+import { isNative } from "@/lib/native";
 import { canCaptureOnlineAudio, canRecord, type AudioSource } from "@/lib/recorder";
 import { getSettings, saveSettings, useSettings } from "@/lib/settings";
-import { speechSupported } from "@/lib/speech";
-import { lastTimestamp, parseTranscript } from "@/lib/transcript";
+import { parseTranscript } from "@/lib/transcript";
 import type { Meeting } from "@/lib/types";
-import { pickProvider } from "./useMinutesGenerator";
-import type { LiveMode, Recorder } from "./useRecorder";
 
 type Mode = "record" | "import" | "paste";
 
-const MODES = [
-  { value: "record", label: "Dengarkan" },
-  { value: "import", label: "Impor berkas" },
-  { value: "paste", label: "Tempel teks" },
-];
-
+const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 const IMPORT_ACCEPT = ".vtt,.srt,.txt,.docx,audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.mkv,.webm,.ogg";
 
 /** Three ways to get words into the transcript: listen now, import a file, or paste text. */
-export function CapturePanel({ meeting, recorder }: { meeting: Meeting; recorder: Recorder }) {
+export function CapturePanel({ meeting }: { meeting: Meeting }) {
+  const { recorder } = useRecorder();
   const [mode, setMode] = useState<Mode>("record");
-  const busy = recorder.status !== "idle";
+  const here = recorder.meetingId === meeting.id;
+  const modes = [
+    { value: "record", label: t("Dengarkan", "Listen") },
+    { value: "import", label: t("Impor berkas", "Import file") },
+    { value: "paste", label: t("Tempel teks", "Paste text") },
+  ];
 
   return (
-    <div className="capture">
-      <SegmentedControl label="Cara menambah transkrip" options={MODES} value={busy ? "record" : mode} onValueChange={(value) => !busy && setMode(value as Mode)} fullWidth />
-      {busy || mode === "record" ? <RecordMode meeting={meeting} recorder={recorder} /> : mode === "import" ? <ImportMode meeting={meeting} /> : <PasteMode meeting={meeting} />}
+    <div className="stack">
+      {here ? null : <SegmentedControl label={t("Cara menambah transkrip", "How to add a transcript")} options={modes} value={mode} onValueChange={(value) => setMode(value as Mode)} fullWidth />}
+      <RecorderAlerts meeting={meeting} recorder={recorder} />
+      {here && recorder.status !== "starting" ? (
+        <Recording meeting={meeting} recorder={recorder} />
+      ) : here || mode === "record" ? (
+        <RecordMode meeting={meeting} recorder={recorder} />
+      ) : mode === "import" ? (
+        <ImportMode meeting={meeting} />
+      ) : (
+        <PasteMode meeting={meeting} />
+      )}
+    </div>
+  );
+}
+
+function RecorderAlerts({ meeting, recorder }: { meeting: Meeting; recorder: Recorder }) {
+  if (recorder.about !== meeting.id) return null;
+  return (
+    <>
+      {recorder.error ? (
+        <Alert tone="danger" title={t("Belum bisa merekam", "Recording could not start")}>
+          {recorder.error}
+        </Alert>
+      ) : null}
+      {recorder.trouble === "interrupted" ? (
+        <Alert tone="danger" title={t("Mikrofon diambil aplikasi lain", "Another app took the microphone")}>
+          {isNative()
+            ? t("Rekaman lanjut sendiri begitu mikrofon dilepas, misalnya setelah telepon selesai.", "Recording continues by itself once the microphone is free again, for example after the call ends.")
+            : t("Ketuk Selesai untuk menyimpan yang sudah terekam, lalu mulai lagi. Transkripnya bersambung.", "Tap Finish to save what was recorded, then start again. The transcript continues where it stopped.")}
+        </Alert>
+      ) : recorder.trouble === "muted" ? (
+        <Alert tone="danger" title={t("Tidak ada suara yang masuk", "No sound is coming in")}>
+          {t("Mikrofon mungkin dibisukan atau sedang dipakai aplikasi lain, seperti Teams atau Zoom di perangkat ini.", "The microphone may be muted, or another app on this device is using it, such as Teams or Zoom.")}
+        </Alert>
+      ) : null}
+      {recorder.notice ? (
+        <Alert tone="warning" title={t("Perlu diperhatikan", "Please note")}>
+          {recorder.notice}
+        </Alert>
+      ) : null}
+    </>
+  );
+}
+
+/** What the person sees during the meeting: time, voice, the last words, and four ways to flag a moment. */
+function Recording({ meeting, recorder }: { meeting: Meeting; recorder: Recorder }) {
+  const { mini } = useRecorder();
+  const engine = useEngine();
+  const settings = useSettings();
+  const willWrite = settings.autoMinutes && pickProvider(engine, settings) === "engine";
+  const saving = recorder.status === "saving";
+  const paused = recorder.status === "paused";
+  const words = meeting.segments.slice(-3).filter((segment) => (segment.start ?? 0) >= recorder.base);
+
+  const status = saving
+    ? recorder.refining !== null
+      ? t("Membaca ulang seluruh rekaman supaya transkripnya lebih tepat.", "Reading the whole recording once more for a more accurate transcript.")
+      : recorder.backlog > 0
+        ? t("Menyelesaikan transkrip.", "Finishing the transcript.")
+        : t("Menyimpan rekaman.", "Saving the recording.")
+    : paused
+      ? t("Dijeda. Suara tidak direkam.", "Paused. Nothing is being recorded.")
+      : recorder.liveMode === "off"
+        ? t("Merekam. Suara bisa diubah menjadi teks setelah selesai.", "Recording. The sound can be turned into text afterwards.")
+        : t("Mendengarkan. Ucapan muncul di sini beberapa detik setelah terdengar.", "Listening. Words appear here a few seconds after they are spoken.");
+
+  return (
+    <div className="recorder">
+      <div className="recorderHead">
+        <div className="bigTimer" role="timer" aria-label={t("Lama rekaman", "Recording time")}>
+          <span className={paused || saving ? "recDot paused" : "recDot"} aria-hidden="true" />
+          {formatClock(recorder.elapsed)}
+        </div>
+        <div className="row">
+          {canFloat() && !saving ? (
+            <Button variant="secondary" onClick={() => (mini.open ? mini.hide() : void mini.show())} aria-pressed={mini.open}>
+              <PictureInPicture2 {...ICON} />
+              {t("Jendela mini", "Mini window")}
+            </Button>
+          ) : null}
+          {paused ? (
+            <Button variant="secondary" onClick={recorder.resume}>
+              <Play {...ICON} />
+              {t("Lanjutkan", "Resume")}
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={recorder.pause} disabled={saving}>
+              <Pause {...ICON} />
+              {t("Jeda", "Pause")}
+            </Button>
+          )}
+          <Button className="tone-voice" onClick={() => void recorder.stop()} loading={saving}>
+            <Square size={16} strokeWidth={2} aria-hidden="true" />
+            {willWrite ? t("Selesai dan buat notulen", "Finish and write minutes") : t("Selesai", "Finish")}
+          </Button>
+        </div>
+      </div>
+
+      <LiveLine recorder={recorder} marks={meeting.marks} />
+      {/* Above the words, so the buttons stay put while the text grows. */}
+      {saving ? null : <MarkButtons recorder={recorder} />}
+
+      {recorder.refining !== null ? <Progress value={recorder.refining} label={status} showValue /> : null}
+      {words.length > 0 || recorder.interim ? (
+        <div className="heard" aria-live="off">
+          {words.map((segment) => (
+            <p key={segment.id}>{segment.text}</p>
+          ))}
+          {recorder.interim ? <p className="muted">{recorder.interim}</p> : null}
+        </div>
+      ) : recorder.refining === null ? (
+        <p className="muted">{status}</p>
+      ) : null}
+
+      {saving ? null : (
+        <p className="muted small">
+          {isNative()
+            ? t("Boleh kunci layar atau pindah aplikasi. Rekaman tetap berjalan.", "You can lock the screen or switch apps. Recording continues.")
+            : canCaptureOnlineAudio()
+              ? t("Boleh pindah ke Teams, Zoom, atau tab lain. Rekaman tetap berjalan selama Notula terbuka.", "You can switch to Teams, Zoom, or another tab. Recording continues while Notula stays open.")
+              : t("Biarkan Notula tampil di layar. Di browser HP dan iPad, mikrofon berhenti bila aplikasi diminimalkan.", "Keep Notula on the screen. In a phone or iPad browser the microphone stops once the app is minimized.")}
+        </p>
+      )}
     </div>
   );
 }
@@ -51,187 +177,108 @@ function RecordMode({ meeting, recorder }: { meeting: Meeting; recorder: Recorde
   const engineLive = engine.state === "ready" && engine.whisper;
   const [source, setSource] = useState<AudioSource>(meeting.platform !== "offline" && sharedAudio ? "online" : "mic");
   const [liveOn, setLiveOn] = useState(true);
-  const idle = recorder.status === "idle";
-  const recording = recorder.status === "recording";
+  const starting = recorder.status === "starting";
 
-  // The engine hears whatever is recorded. The browser's own captions hear the microphone only.
-  const browserLive = speechSupported() && source !== "system";
-  const liveAvailable = engineLive || browserLive;
-  const live: LiveMode = !liveOn ? "off" : engineLive ? "engine" : browserLive ? "browser" : "off";
+  const possible = liveModeFor(source);
+  const browserLive = possible === "browser";
+  const liveAvailable = possible !== "off";
+  const live = liveOn ? possible : "off";
   const autoMinutes = pickProvider(engine, settings) === "engine";
 
   if (!canRecord()) {
     return (
-      <Alert tone="warning" title="Perekaman belum didukung di browser ini">
-        Buka Notula di Chrome, Edge, atau Safari versi terbaru. Anda tetap bisa mengimpor berkas atau menempel teks.
+      <Alert tone="warning" title={t("Browser ini belum bisa merekam", "This browser cannot record yet")}>
+        {t("Buka Notula di Chrome, Edge, atau Safari versi terbaru. Anda tetap bisa mengimpor berkas atau menempel teks.", "Open Notula in a current version of Chrome, Edge, or Safari. You can still import files or paste text.")}
+      </Alert>
+    );
+  }
+  if (recorder.meetingId && recorder.meetingId !== meeting.id) {
+    return (
+      <Alert tone="info" title={t("Rapat lain sedang direkam", "Another meeting is being recorded")}>
+        <Link to={`/rapat/${recorder.meetingId}?tab=transkrip`}>{t("Buka rapat itu", "Open that meeting")}</Link> {t("dan selesaikan dulu rekamannya.", "and finish its recording first.")}
       </Alert>
     );
   }
 
-  const sourceOptions = [
-    { value: "mic", label: "Mikrofon perangkat ini" },
+  const sources = [
+    { value: "mic", label: t("Mikrofon perangkat ini", "This device's microphone") },
     ...(sharedAudio
       ? [
-          { value: "online", label: "Audio komputer dan mikrofon (Teams, Zoom, Meet)" },
-          { value: "system", label: "Audio komputer saja (YouTube, webinar)" },
+          { value: "online", label: t("Suara komputer dan mikrofon (Teams, Zoom, Meet)", "Computer sound and microphone (Teams, Zoom, Meet)") },
+          { value: "system", label: t("Suara komputer saja (YouTube, webinar)", "Computer sound only (YouTube, webinar)") },
         ]
       : []),
   ];
 
-  const status =
-    recorder.status === "paused"
-      ? "Dijeda."
-      : recorder.status === "saving"
-        ? recorder.backlog > 0
-          ? "Menyelesaikan transkrip."
-          : "Menyimpan rekaman."
-        : recorder.liveMode === "engine"
-          ? recorder.backlog > 0
-            ? "Menyalin ucapan menjadi teks."
-            : "Mendengarkan."
-          : recorder.liveMode === "browser"
-            ? recorder.interim || "Mendengarkan."
-            : "Merekam audio.";
-
   return (
     <div className="stack">
-      {recorder.error ? (
-        <Alert tone="danger" title="Belum bisa mulai mendengarkan">
-          {recorder.error}
-        </Alert>
-      ) : null}
-      {recorder.notice ? (
-        <Alert tone="warning" title="Transkrip langsung terhenti">
-          {recorder.notice}
-        </Alert>
-      ) : null}
-
-      <div className="recorder">
-        {idle || recorder.status === "starting" ? (
-          <>
-            <button type="button" className="recordButton" disabled={recorder.status === "starting"} onClick={() => void recorder.start({ source, live })} aria-label="Mulai mendengarkan">
-              <Mic size={34} strokeWidth={2} aria-hidden="true" />
-            </button>
-            {recorder.status === "starting" ? (
-              <TextShimmer>Menunggu izin</TextShimmer>
-            ) : (
-              <p className="muted">
-                {source === "mic"
-                  ? "Ketuk untuk mulai. Letakkan perangkat dekat para pembicara."
-                  : "Ketuk untuk mulai. Pilih tab (YouTube, Teams web) atau Seluruh layar (aplikasi Teams, Zoom), lalu nyalakan Bagikan audio."}
-              </p>
-            )}
-          </>
+      <div className="recorder idle">
+        <button type="button" className="recordButton" disabled={starting} onClick={() => void recorder.start(meeting, { source, live })} aria-label={t("Mulai mendengarkan", "Start listening")}>
+          <Mic size={34} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+        {starting ? (
+          <TextShimmer>{t("Menunggu izin", "Waiting for permission")}</TextShimmer>
         ) : (
-          <>
-            <div className="bigTimer" role="timer" aria-label="Lama rekaman">
-              {formatClock(recorder.elapsed)}
-            </div>
-            <LevelMeter recorder={recorder} />
-            <p className="interim" aria-live="off">
-              {status}
-            </p>
-            <div className="row" style={{ justifyContent: "center" }}>
-              {recording ? (
-                <Button variant="secondary" onClick={recorder.pause}>
-                  <Pause size={18} strokeWidth={1.75} aria-hidden="true" />
-                  Jeda
-                </Button>
-              ) : (
-                <Button variant="secondary" onClick={recorder.resume} disabled={recorder.status !== "paused"}>
-                  <Play size={18} strokeWidth={1.75} aria-hidden="true" />
-                  Lanjutkan
-                </Button>
-              )}
-              <Button className="tone-orange" onClick={() => void recorder.stop()} loading={recorder.status === "saving"}>
-                <Square size={16} strokeWidth={2} aria-hidden="true" />
-                {autoMinutes && settings.autoMinutes ? "Selesai dan buat notulen" : "Selesai"}
-              </Button>
-            </div>
-          </>
+          <p className="muted" style={{ maxWidth: "46ch" }}>
+            {source === "mic"
+              ? isNative()
+                ? t("Ketuk untuk mulai. Setelah itu boleh kunci layar atau pindah aplikasi.", "Tap to start. After that you can lock the screen or switch apps.")
+                : t("Ketuk untuk mulai. Letakkan perangkat dekat para pembicara.", "Tap to start. Place the device close to the people speaking.")
+              : t(
+                  "Ketuk untuk mulai. Pilih tab (Teams web, YouTube) atau Seluruh layar (aplikasi Teams, Zoom), lalu nyalakan Bagikan audio.",
+                  "Tap to start. Choose a tab (Teams on the web, YouTube) or Entire screen (the Teams or Zoom app), then turn on Share audio.",
+                )}
+          </p>
         )}
       </div>
 
-      {idle ? (
-        <div className="group">
-          <div className="optionRow">
-            <div className="grow">
-              <Select
-                label="Sumber suara"
-                description={
-                  sharedAudio
-                    ? "Untuk rapat online atau video, pilih audio komputer agar suara dari Teams, Zoom, atau YouTube ikut terdengar."
-                    : "Di ponsel dan tablet, Notula mendengar lewat mikrofon. Untuk rapat online, nyalakan pengeras suara."
-                }
-                options={sourceOptions}
-                value={source}
-                onValueChange={(value) => setSource(value as AudioSource)}
-              />
-            </div>
+      <div className="group">
+        <div className="optionRow">
+          <div className="grow">
+            <Select
+              label={t("Sumber suara", "Sound source")}
+              description={
+                sharedAudio
+                  ? t("Untuk rapat online, pilih suara komputer supaya lawan bicara ikut terekam, juga saat Anda memakai headset.", "For online meetings, choose computer sound so the other side is recorded too, even when you wear a headset.")
+                  : t("Di HP dan iPad, Notula mendengar lewat mikrofon. Untuk rapat di perangkat lain, nyalakan pengeras suaranya.", "On phones and iPads, Notula listens through the microphone. For a meeting on another device, turn on its speaker.")
+              }
+              options={sources}
+              value={source}
+              onValueChange={(value) => setSource(value as AudioSource)}
+            />
           </div>
-          <div className="optionRow">
-            <div className="optionText">
-              <strong id="opt-live">Transkrip langsung</strong>
-              <p>
-                {engineLive
-                  ? "Ucapan menjadi teks beberapa detik setelah terdengar, dikerjakan Whisper di komputer mesin. Berlaku untuk mikrofon maupun audio komputer."
-                  : browserLive
-                    ? source === "online"
-                      ? "Memakai layanan suara bawaan browser, yang hanya mendengar mikrofon. Audio komputer tetap terekam dan bisa ditranskripsikan setelahnya."
-                      : "Ucapan yang tertangkap mikrofon langsung menjadi teks, memakai layanan suara bawaan browser."
-                    : "Belum tersedia di sini. Rekaman tetap tersimpan dan bisa ditranskripsikan setelah selesai."}
-              </p>
-            </div>
-            <Switch aria-labelledby="opt-live" checked={liveOn && liveAvailable} onCheckedChange={setLiveOn} disabled={!liveAvailable} />
-          </div>
-          {autoMinutes ? (
-            <div className="optionRow">
-              <div className="optionText">
-                <strong id="opt-auto">Notulen otomatis</strong>
-                <p>Begitu selesai mendengarkan, Claude langsung menyusun notulen{settings.makeVisuals ? " beserta gambarnya" : ""} lewat langganan Anda.</p>
-              </div>
-              <Switch aria-labelledby="opt-auto" checked={settings.autoMinutes} onCheckedChange={(checked) => saveSettings({ autoMinutes: checked })} />
-            </div>
-          ) : null}
         </div>
-      ) : null}
+        <div className="optionRow keep">
+          <div className="optionText">
+            <strong id="opt-live">{t("Transkrip langsung", "Live transcript")}</strong>
+            <p>
+              {engineLive
+                ? t("Ucapan menjadi teks beberapa detik setelah terdengar, dikerjakan Whisper di komputer Anda sendiri.", "Speech becomes text a few seconds after it is heard, done by Whisper on your own computer.")
+                : browserLive
+                  ? source === "online"
+                    ? t("Memakai layanan suara browser, yang hanya mendengar mikrofon. Suara komputer tetap terekam dan bisa ditranskripsikan setelahnya.", "Uses the browser's speech service, which only hears the microphone. Computer sound is still recorded and can be transcribed afterwards.")
+                    : t("Memakai layanan suara bawaan browser.", "Uses the browser's own speech service.")
+                  : t("Belum tersedia di sini. Rekaman tetap tersimpan dan bisa ditranskripsikan setelah selesai.", "Not available here yet. The recording is saved and can be transcribed afterwards.")}
+            </p>
+          </div>
+          <Switch aria-labelledby="opt-live" checked={liveOn && liveAvailable} onCheckedChange={setLiveOn} disabled={!liveAvailable} />
+        </div>
+        {autoMinutes ? (
+          <div className="optionRow keep">
+            <div className="optionText">
+              <strong id="opt-auto">{t("Notulen otomatis", "Automatic minutes")}</strong>
+              <p>{t("Begitu selesai mendengarkan, Claude langsung menyusun notulen lewat langganan Anda.", "As soon as listening ends, Claude writes the minutes through your subscription.")}</p>
+            </div>
+            <Switch aria-labelledby="opt-auto" checked={settings.autoMinutes} onCheckedChange={(checked) => saveSettings({ autoMinutes: checked })} />
+          </div>
+        ) : null}
+      </div>
 
-      {idle && engine.state !== "ready" ? (
+      {engine.state === "offline" || engine.state === "needs-code" ? (
         <p className="muted small">
-          Mesin Notula belum terhubung, jadi transkrip audio komputer dan notulen otomatis belum aktif. Cara menyalakannya ada di <Link to="/pengaturan">Pengaturan</Link>.
+          {t("Mesin Notula belum terhubung, jadi transkrip dan notulen otomatis belum aktif.", "The Notula engine is not connected, so automatic transcripts and minutes are off.")} <Link to="/pengaturan">{t("Hubungkan di Pengaturan", "Connect it in Settings")}</Link>
         </p>
       ) : null}
-    </div>
-  );
-}
-
-/** A row of bars that follows the input level, so it is obvious that sound is coming in. */
-function LevelMeter({ recorder }: { recorder: Recorder }) {
-  const host = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const bars = Array.from(host.current?.children ?? []) as HTMLElement[];
-    const history = new Array<number>(bars.length).fill(0);
-    let frame = 0;
-    let tick = 0;
-    const draw = () => {
-      tick += 1;
-      if (tick % 4 === 0) {
-        history.push(recorder.level());
-        history.shift();
-        bars.forEach((bar, index) => {
-          bar.style.height = `${4 + Math.round(history[index] * 24)}px`;
-        });
-      }
-      frame = requestAnimationFrame(draw);
-    };
-    frame = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(frame);
-  }, [recorder]);
-  return (
-    <div className="meter" ref={host} aria-hidden="true">
-      {Array.from({ length: 24 }, (_, index) => (
-        <i key={index} style={{ height: 4 }} />
-      ))}
     </div>
   );
 }
@@ -265,10 +312,10 @@ function ImportMode({ meeting }: { meeting: Meeting }) {
         }}
       >
         <Upload size={28} strokeWidth={1.75} aria-hidden="true" />
-        <strong>Impor transkrip atau rekaman</strong>
-        <p className="muted small">Transkrip Teams, Zoom, atau Meet (.vtt, .docx, .srt, .txt), atau rekaman audio dan video</p>
-        <Button className="tone-blue" onClick={() => picker.current?.click()}>
-          Pilih berkas
+        <strong>{t("Impor transkrip atau rekaman", "Import a transcript or recording")}</strong>
+        <p className="small">{t("Transkrip Teams, Zoom, atau Meet (.vtt, .docx, .srt, .txt), atau rekaman audio dan video", "A Teams, Zoom, or Meet transcript (.vtt, .docx, .srt, .txt), or an audio or video recording")}</p>
+        <Button className="tone-accent" onClick={() => picker.current?.click()}>
+          {t("Pilih berkas", "Choose file")}
         </Button>
         <input
           ref={picker}
@@ -283,71 +330,56 @@ function ImportMode({ meeting }: { meeting: Meeting }) {
         />
       </div>
 
-      <div className="group">
-        <div className="optionRow">
-          <div className="optionText">
-            <strong id="opt-audio">Ambil audionya saja dari video</strong>
-            <p>
-              Rekaman Teams berukuran ratusan megabita, padahal yang dibutuhkan hanya suaranya. Dengan ini, video diubah menjadi audio kecil (sekitar 20 MB per jam) sebelum dikirim dan disimpan. Matikan bila video aslinya ingin disimpan juga.
-            </p>
-          </div>
-          <Switch aria-labelledby="opt-audio" checked={settings.importAudioOnly} onCheckedChange={(checked) => saveSettings({ importAudioOnly: checked })} />
-        </div>
-      </div>
-
       {jobs.length > 0 ? (
         <ul className="importJobs" aria-live="polite">
           {jobs.map((job) => (
-            <li key={job.id} className={`importJob ${job.status}`}>
+            <li key={job.id} className="importJob">
               <div className="importJobHead">
-                <strong title={job.name}>{job.name}</strong>
-                <span className="muted small">{formatBytes(job.size)}{job.keptBytes ? ` → ${formatBytes(job.keptBytes)}` : ""}</span>
+                <strong className="clip" title={job.name}>
+                  {job.name}
+                </strong>
+                <span className="muted small nums">{job.keptBytes ? t(`${formatBytes(job.size)} menjadi ${formatBytes(job.keptBytes)}`, `${formatBytes(job.size)} down to ${formatBytes(job.keptBytes)}`) : formatBytes(job.size)}</span>
               </div>
               {job.status === "working" ? (
                 <>
                   <Progress value={job.percent} label={job.step} showValue />
-                  <p className="muted small">Boleh pindah tab. Impor tetap berjalan selama Notula terbuka.</p>
+                  <p className="muted small">{t("Boleh pindah halaman. Impor tetap berjalan selama Notula terbuka.", "You can open other pages. The import continues while Notula stays open.")}</p>
                   <Button variant="secondary" size="sm" onClick={() => cancelImport(job.id)}>
-                    Batalkan
+                    {t("Batalkan", "Cancel")}
                   </Button>
                 </>
-              ) : job.status === "done" ? (
-                <p className="small" role="status">
-                  Selesai. Transkrip sudah ditambahkan, lihat di tab Transkrip.
-                </p>
               ) : (
                 <>
-                  <p className="small" role={job.status === "failed" ? "alert" : undefined}>
-                    {job.status === "failed" ? job.error : "Dibatalkan."}
+                  <p className="small" role={job.status === "failed" ? "alert" : "status"}>
+                    {job.status === "done" ? t("Selesai. Isinya sudah masuk ke transkrip.", "Done. Its words are in the transcript.") : job.status === "failed" ? job.error : t("Dibatalkan", "Cancelled")}
                   </p>
+                  <Button variant="secondary" size="sm" onClick={() => clearImport(job.id)}>
+                    {t("Tutup", "Close")}
+                  </Button>
                 </>
               )}
-              {job.status !== "working" ? (
-                <Button variant="ghost" size="sm" onClick={() => clearImport(job.id)}>
-                  Tutup
-                </Button>
-              ) : null}
             </li>
           ))}
         </ul>
       ) : null}
 
-      {viaEngine ? (
-        <p className="muted small">Rekaman audio dan video ditranskripsikan oleh Whisper di komputer mesin, tanpa kunci API.</p>
-      ) : !settings.elevenLabsKey ? (
+      <div className="group">
+        <div className="optionRow keep">
+          <div className="optionText">
+            <strong id="opt-audio">{t("Ambil audionya saja dari video", "Keep only the audio of videos")}</strong>
+            <p>{t("Video ratusan megabita menjadi audio sekitar 20 MB per jam sebelum dikirim dan disimpan. Matikan bila videonya ingin ikut disimpan.", "A video of hundreds of megabytes becomes about 20 MB of audio per hour before it is sent and stored. Turn this off to keep the video too.")}</p>
+          </div>
+          <Switch aria-labelledby="opt-audio" checked={settings.importAudioOnly} onCheckedChange={(checked) => saveSettings({ importAudioOnly: checked })} />
+        </div>
+      </div>
+
+      {viaEngine ? null : (
         <p className="muted small">
-          Transkrip dari Teams, Zoom, dan Meet langsung bisa diimpor. Untuk mengubah rekaman audio atau video menjadi teks, nyalakan mesin Notula di komputer (lihat{" "}
-          <Link to="/pengaturan">Pengaturan</Link>).
+          {t("Berkas transkrip langsung bisa diimpor. Untuk mengubah rekaman menjadi teks, mesin Notula harus menyala.", "Transcript files can be imported right away. Turning recordings into text needs the Notula engine.")} <Link to="/pengaturan">{t("Hubungkan di Pengaturan", "Connect it in Settings")}</Link>
         </p>
-      ) : null}
+      )}
     </div>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB`;
-  if (bytes >= 1024 * 1024) return `${Math.round(bytes / 1024 / 1024)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 function PasteMode({ meeting }: { meeting: Meeting }) {
@@ -357,7 +389,7 @@ function PasteMode({ meeting }: { meeting: Meeting }) {
   async function add() {
     const segments = parseTranscript(text);
     if (segments.length === 0) return;
-    await appendSegments(meeting.id, segments, lastTimestamp(segments));
+    await addTranscript(meeting.id, segments);
     setAdded(segments.length);
     setText("");
   }
@@ -365,8 +397,8 @@ function PasteMode({ meeting }: { meeting: Meeting }) {
   return (
     <div className="stack">
       <Textarea
-        label="Teks transkrip atau catatan rapat"
-        description='Satu ucapan per baris. Awali dengan nama pembicara bila ada, misalnya "Rina: kita mulai rapatnya".'
+        label={t("Teks transkrip atau catatan rapat", "Transcript or meeting notes")}
+        description={t('Satu ucapan per baris. Awali dengan nama pembicara bila ada, misalnya "Rina: kita mulai rapatnya".', 'One remark per line. Start with the speaker\'s name if you have it, such as "Rina: let us begin".')}
         rows={8}
         value={text}
         onChange={(event) => {
@@ -375,9 +407,13 @@ function PasteMode({ meeting }: { meeting: Meeting }) {
         }}
       />
       <div className="formActions">
-        {added > 0 ? <span className="muted small" role="status">{added} bagian ditambahkan ke transkrip.</span> : null}
-        <Button className="tone-blue" onClick={() => void add()} disabled={!text.trim()}>
-          Tambahkan ke transkrip
+        {added > 0 ? (
+          <span className="muted small" role="status">
+            {t(`${added} bagian masuk ke transkrip`, `${added} passages added to the transcript`)}
+          </span>
+        ) : null}
+        <Button className="tone-accent" onClick={() => void add()} disabled={!text.trim()}>
+          {t("Tambahkan ke transkrip", "Add to the transcript")}
         </Button>
       </div>
     </div>

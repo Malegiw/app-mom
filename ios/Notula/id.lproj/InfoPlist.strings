@@ -1,0 +1,4 @@
+/* Why Notula asks for each permission. Shown by iOS in the language of the device. */
+"NSCameraUsageDescription" = "Notula memakai kamera untuk menambahkan foto papan tulis atau suasana rapat ke notulen.";
+"NSLocalNetworkUsageDescription" = "Notula menghubungi mesin di komputer Anda untuk mengubah suara menjadi teks.";
+"NSMicrophoneUsageDescription" = "Notula merekam suara rapat untuk dijadikan transkrip dan notulen, termasuk saat layar terkunci.";
