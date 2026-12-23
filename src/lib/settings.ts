@@ -18,6 +18,8 @@ export interface Settings {
   engineModel: string;
   /** Build the minutes as soon as a recording ends. */
   autoMinutes: boolean;
+  /** After a live recording, transcribe the whole file once more for accuracy. */
+  refineTranscript: boolean;
   /** Reduce imported videos to their audio before upload and storage. */
   importAudioOnly: boolean;
   /** Ask Claude to draw pictures for the minutes. */
@@ -48,6 +50,7 @@ const DEFAULTS: Settings = {
   engineCode: "",
   engineModel: "default",
   autoMinutes: true,
+  refineTranscript: true,
   importAudioOnly: true,
   makeVisuals: true,
 };

@@ -27,6 +27,8 @@ export interface ChunkerOptions {
   quietLevel?: number;
   /** A piece whose loudest sample is below this is treated as silence and dropped. */
   silencePeak?: number;
+  /** Position of the first sample, when picking up a recording that is already running. */
+  startSeconds?: number;
 }
 
 function rms(frame: Float32Array): number {
@@ -82,8 +84,8 @@ export class LiveChunker {
   private buffered = 0;
   private emitted = 0;
   private quietSamples = 0;
-  private readonly min: number;
-  private readonly max: number;
+  private min: number;
+  private max: number;
   private readonly pause: number;
   private readonly quietLevel: number;
   private readonly silencePeak: number;
@@ -98,6 +100,13 @@ export class LiveChunker {
     this.pause = ((options.pauseMs ?? 350) / 1000) * sampleRate;
     this.quietLevel = options.quietLevel ?? 0.01;
     this.silencePeak = options.silencePeak ?? 0.02;
+    this.emitted = Math.round((options.startSeconds ?? 0) * sampleRate);
+  }
+
+  /** Longer pieces suit a backlog, where speed matters more than seeing each phrase at once. */
+  setLimits(minSeconds: number, maxSeconds: number): void {
+    this.min = minSeconds * this.sampleRate;
+    this.max = maxSeconds * this.sampleRate;
   }
 
   /** Feed mono samples at the source rate, in order. */

@@ -17,6 +17,19 @@ export interface Segment {
   text: string;
   /** Which recording or import produced this segment, so a later transcription of the same audio can replace it. */
   source?: string;
+  /** True once the person corrected this part by hand. */
+  edited?: boolean;
+}
+
+export type MarkKind = "important" | "decision" | "action" | "question";
+
+/** A moment the person flagged while recording. */
+export interface Mark {
+  id: string;
+  /** Seconds from the beginning of the meeting. */
+  at: number;
+  kind: MarkKind;
+  sessionId?: string;
 }
 
 export interface DiscussionItem {
@@ -59,6 +72,7 @@ export interface Meeting {
   notetaker: string;
   attendees: Attendee[];
   segments: Segment[];
+  marks?: Mark[];
   minutes: Minutes | null;
   durationSec: number;
   language: Lang;

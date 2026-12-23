@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import { nowHHMM, todayISO } from "./format";
-import { uid, type Asset, type Lang, type Meeting, type Platform, type Segment } from "./types";
+import { uid, type Asset, type Lang, type Mark, type Meeting, type Platform, type Segment } from "./types";
 
 /** Everything stays on the device: meetings, audio, and pictures live in the browser's IndexedDB. */
 class NotulaDB extends Dexie {
@@ -94,6 +94,25 @@ export function listAssets(meetingId: string, kind: Asset["kind"]): Promise<Asse
     .sortBy("createdAt");
 }
 
+export async function addMark(meetingId: string, mark: Omit<Mark, "id">): Promise<void> {
+  await db.meetings
+    .where("id")
+    .equals(meetingId)
+    .modify((meeting) => {
+      meeting.marks = [...(meeting.marks ?? []), { ...mark, id: uid() }].sort((a, b) => a.at - b.at);
+      meeting.updatedAt = Date.now();
+    });
+}
+
+export async function removeMark(meetingId: string, markId: string): Promise<void> {
+  await db.meetings
+    .where("id")
+    .equals(meetingId)
+    .modify((meeting) => {
+      meeting.marks = (meeting.marks ?? []).filter((mark) => mark.id !== markId);
+    });
+}
+
 /** Adds segments to the end of the transcript and stretches the meeting length if the import runs longer. */
 export async function appendSegments(meetingId: string, segments: Segment[], durationHint = 0): Promise<void> {
   await db.meetings
@@ -101,7 +120,7 @@ export async function appendSegments(meetingId: string, segments: Segment[], dur
     .equals(meetingId)
     .modify((meeting) => {
       meeting.segments.push(...segments);
-      if (durationHint > meeting.durationSec) meeting.durationSec = durationHint;
+      if (durationHint > meeting.durationSec) meeting.durationSec = Math.round(durationHint);
       meeting.updatedAt = Date.now();
     });
 }
@@ -120,7 +139,7 @@ export async function replaceSourceSegments(meetingId: string, source: string, s
       const at = firstIndex === -1 ? kept.length : Math.min(firstIndex, kept.length);
       kept.splice(at, 0, ...segments.map((segment) => ({ ...segment, source })));
       meeting.segments = kept;
-      if (durationHint > meeting.durationSec) meeting.durationSec = durationHint;
+      if (durationHint > meeting.durationSec) meeting.durationSec = Math.round(durationHint);
       meeting.updatedAt = Date.now();
     });
 }

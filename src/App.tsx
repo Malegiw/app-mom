@@ -1,5 +1,6 @@
 import { HashRouter, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
+import { NativeRecovery } from "./components/NativeRecovery";
 import { ToastProvider } from "./components/Toaster";
 import { HomePage } from "./pages/HomePage";
 import { MeetingPage } from "./pages/MeetingPage";
@@ -10,6 +11,7 @@ export function App() {
   return (
     <HashRouter>
       <ToastProvider>
+        <NativeRecovery />
         <AppShell>
           <Routes>
             <Route path="/" element={<HomePage />} />

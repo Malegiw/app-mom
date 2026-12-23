@@ -1,4 +1,5 @@
 import { tapPcm } from "./liveAudio";
+import { isNative } from "./native";
 
 /**
  * Audio capture.
@@ -15,6 +16,8 @@ export interface RecordingOptions {
   onPcm?: (frame: Float32Array) => void;
   /** Called when the person ends the share from the browser's own "stop sharing" control. */
   onEnded?: () => void;
+  /** True while earlier samples are still being worked through. Lets a source hold back. */
+  busy?: () => boolean;
 }
 
 export interface RecordingSession {
@@ -27,13 +30,24 @@ export interface RecordingSession {
   stop: () => Promise<Blob>;
   cancel: () => void;
   mime: string;
+  /** Seconds actually recorded, when the source keeps its own clock. */
+  seconds?: () => number;
+  /** Something is keeping sound out: another app has the microphone, or only silence arrives. */
+  trouble?: () => "interrupted" | "muted" | null;
+  /** Recorded sound that `onPcm` has not received yet, in seconds. */
+  backlogSeconds?: () => number;
+  /** After `stop`, hands over the samples that `onPcm` has not received yet. */
+  drain?: () => Promise<void>;
+  /** Frees the source's own copy once the recording is saved. */
+  release?: () => Promise<void>;
 }
 
 export const canRecord = () =>
-  typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+  isNative() ||
+  (typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined");
 
 export const canCaptureOnlineAudio = () =>
-  canRecord() && typeof navigator.mediaDevices.getDisplayMedia === "function" && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  !isNative() && canRecord() && typeof navigator.mediaDevices.getDisplayMedia === "function" && !/Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 function pickMime(): string {
   const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
