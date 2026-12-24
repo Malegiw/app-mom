@@ -3,6 +3,11 @@
 /* Focus answers with the border colour alone (no rings or halos); the field itself never changes size. */
 .input { width: 100%; min-height: var(--control-height-md); padding: 0 var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--foreground); font: inherit; font-size: var(--text-field); line-height: var(--leading-body); letter-spacing: var(--tracking-body); outline: none; transition: border-color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard); }
 .input::placeholder { color: var(--text-muted); }
+/* iPhone and iPad draw date and time fields their own way: wider than the form, shorter than the other fields, and centred. */
+@supports (-webkit-touch-callout: none) {
+  .input:is([type="date"], [type="time"]) { box-sizing: border-box; min-width: 0; height: var(--control-height-md); -webkit-appearance: none; appearance: none; }
+  .input::-webkit-date-and-time-value { margin: 0; text-align: start; }
+}
 @media (hover: hover) and (pointer: fine) { .input:hover:not(:disabled, [aria-invalid="true"]) { border-color: var(--foreground); } }
 .input:focus-visible { border-color: var(--foreground); }
 .input[aria-invalid="true"] { border-color: var(--danger); }
