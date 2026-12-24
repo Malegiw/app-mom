@@ -6,13 +6,15 @@ final class WebViewController: UIViewController {
     static let published = URL(string: "https://malegiw.github.io/app-mom/")!
 
     private let recorder: BackgroundRecorder
+    private let transcriber: DeviceTranscriber
     private let home: URL
     private var webView: WKWebView!
     private let offline = UIStackView()
     private var downloads: [ObjectIdentifier: URL] = [:]
 
-    init(recorder: BackgroundRecorder) {
+    init(recorder: BackgroundRecorder, transcriber: DeviceTranscriber) {
         self.recorder = recorder
+        self.transcriber = transcriber
         var address = Self.published
         #if DEBUG
         // Lets a development build show a local copy of the app.
@@ -32,7 +34,7 @@ final class WebViewController: UIViewController {
         configuration.allowsInlineMediaPlayback = true
         // App-bound pages keep their storage for good and work offline through the service worker.
         configuration.limitsNavigationsToAppBoundDomains = home == Self.published
-        configuration.userContentController.addScriptMessageHandler(Bridge(recorder: recorder, allowedHost: home.host ?? ""), contentWorld: .page, name: Bridge.name)
+        configuration.userContentController.addScriptMessageHandler(Bridge(recorder: recorder, transcriber: transcriber, allowedHost: home.host ?? ""), contentWorld: .page, name: Bridge.name)
 
         webView = WKWebView(frame: view.bounds, configuration: configuration)
         webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -52,6 +54,8 @@ final class WebViewController: UIViewController {
 
     /// Opens a page inside the app from a `notula://` link, such as the one that connects the engine.
     func open(link: URL) {
+        // Shortcuts came back. The page notices by itself and picks up the outcome.
+        if link.scheme == "notula", link.host == "claude" { return ClaudeExchange.returned(link) }
         guard link.scheme == "notula", let parts = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return }
         let page = (parts.host ?? "") + parts.path
         let query = parts.percentEncodedQuery.map { "?\($0)" } ?? ""

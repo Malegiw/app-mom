@@ -26,7 +26,7 @@ const lenient = z.object({
   visuals: z.array(z.object({ title: text, caption: text, svg: text })).catch([]),
 });
 
-const REPLY_FORMAT = `Reply with a single JSON object and nothing else: no introduction, no closing remark. Put it in one code block so it can be copied in one step. Use exactly these keys; every key must be present:
+const replyFormat = (withVisuals: boolean) => `Reply with a single JSON object and nothing else: no introduction, no closing remark. Put it in one code block so it can be copied in one step. Use exactly these keys; every key must be present:
 
 {
   "title": "",
@@ -39,18 +39,18 @@ const REPLY_FORMAT = `Reply with a single JSON object and nothing else: no intro
   "openQuestions": [{ "text": "", "at": "" }],
   "summary": "",
   "attendees": [{ "name": "", "role": "" }],
-  "imageCaptions": [],
-  "visuals": [{ "title": "", "caption": "", "svg": "" }]
+  "imageCaptions": []${withVisuals ? `,
+  "visuals": [{ "title": "", "caption": "", "svg": "" }]` : ""}
 }
 
-No pictures are attached in this conversation, so "imageCaptions" must be an empty list. Inside the JSON, write every SVG attribute value with single quotes (for example <rect fill='#0F4C81'/>) and put each SVG on one line, so the JSON stays valid.`;
+No pictures are attached in this conversation, so "imageCaptions" must be an empty list.${withVisuals ? " Inside the JSON, write every SVG attribute value with single quotes (for example <rect fill='#0F4C81'/>) and put each SVG on one line, so the JSON stays valid." : ""}`;
 
 export class HandoffError extends Error {}
 
-/** One message to paste into claude.ai: the instructions, the meeting, and how to answer. */
-export function buildHandoffPrompt(meeting: Meeting, language: Lang, detail: DetailLevel = "standard"): string {
+/** One message for claude.ai or the Claude app: the instructions, the meeting, and how to answer. */
+export function buildHandoffPrompt(meeting: Meeting, language: Lang, detail: DetailLevel = "standard", withVisuals = true): string {
   if (meeting.segments.length === 0) throw new HandoffError(t("Transkrip masih kosong. Rekam, impor, atau tempel transkrip lebih dulu.", "The transcript is still empty. Record, import, or paste one first."));
-  return `${systemPrompt(language, true, detail)}\n\n${REPLY_FORMAT}\n\n${meetingBrief(meeting, 0)}`;
+  return `${systemPrompt(language, withVisuals, detail)}\n\n${replyFormat(withVisuals)}\n\n${meetingBrief(meeting, 0)}`;
 }
 
 /** Finds the JSON object in whatever the person pasted: a bare object, a code block, or text around it. */

@@ -18,10 +18,11 @@ import { useEngine } from "@/lib/engine";
 import { formatBytes, formatClock } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { addTranscript, cancelImport, clearImport, startImport, useImportJobs } from "@/lib/importJobs";
-import { pickProvider } from "@/lib/minutesJobs";
+import { pickProvider, writesByItself } from "@/lib/minutesJobs";
 import { isNative } from "@/lib/native";
 import { canCaptureOnlineAudio, canRecord, type AudioSource } from "@/lib/recorder";
 import { getSettings, saveSettings, useSettings } from "@/lib/settings";
+import { useSpeechWorker } from "@/lib/transcribe";
 import { parseTranscript } from "@/lib/transcript";
 import type { Meeting } from "@/lib/types";
 
@@ -92,7 +93,7 @@ function Recording({ meeting, recorder }: { meeting: Meeting; recorder: Recorder
   const { mini } = useRecorder();
   const engine = useEngine();
   const settings = useSettings();
-  const willWrite = settings.autoMinutes && pickProvider(engine, settings) === "engine";
+  const willWrite = settings.autoMinutes && writesByItself(pickProvider(engine, settings));
   const saving = recorder.status === "saving";
   const paused = recorder.status === "paused";
   const words = meeting.segments.slice(-3).filter((segment) => (segment.start ?? 0) >= recorder.base);
@@ -174,16 +175,16 @@ function RecordMode({ meeting, recorder }: { meeting: Meeting; recorder: Recorde
   const engine = useEngine();
   const settings = useSettings();
   const sharedAudio = canCaptureOnlineAudio();
-  const engineLive = engine.state === "ready" && engine.whisper;
+  const worker = useSpeechWorker(meeting.language);
   const [source, setSource] = useState<AudioSource>(meeting.platform !== "offline" && sharedAudio ? "online" : "mic");
   const [liveOn, setLiveOn] = useState(true);
   const starting = recorder.status === "starting";
 
-  const possible = liveModeFor(source);
+  const possible = liveModeFor(source, meeting.language);
   const browserLive = possible === "browser";
   const liveAvailable = possible !== "off";
   const live = liveOn ? possible : "off";
-  const autoMinutes = pickProvider(engine, settings) === "engine";
+  const provider = pickProvider(engine, settings);
 
   if (!canRecord()) {
     return (
@@ -252,7 +253,9 @@ function RecordMode({ meeting, recorder }: { meeting: Meeting; recorder: Recorde
           <div className="optionText">
             <strong id="opt-live">{t("Transkrip langsung", "Live transcript")}</strong>
             <p>
-              {engineLive
+              {worker === "device"
+                ? t("Ucapan menjadi teks beberapa detik setelah terdengar, dikerjakan di perangkat ini sendiri.", "Speech becomes text a few seconds after it is heard, done on this device itself.")
+                : worker === "engine"
                 ? t("Ucapan menjadi teks beberapa detik setelah terdengar, dikerjakan Whisper di komputer Anda sendiri.", "Speech becomes text a few seconds after it is heard, done by Whisper on your own computer.")
                 : browserLive
                   ? source === "online"
@@ -263,18 +266,31 @@ function RecordMode({ meeting, recorder }: { meeting: Meeting; recorder: Recorde
           </div>
           <Switch aria-labelledby="opt-live" checked={liveOn && liveAvailable} onCheckedChange={setLiveOn} disabled={!liveAvailable} />
         </div>
-        {autoMinutes ? (
+        {writesByItself(provider) ? (
           <div className="optionRow keep">
             <div className="optionText">
               <strong id="opt-auto">{t("Notulen otomatis", "Automatic minutes")}</strong>
-              <p>{t("Begitu selesai mendengarkan, Claude langsung menyusun notulen lewat langganan Anda.", "As soon as listening ends, Claude writes the minutes through your subscription.")}</p>
+              <p>
+                {provider === "app"
+                  ? t("Begitu selesai mendengarkan, aplikasi Claude di perangkat ini langsung menyusun notulen lewat langganan Anda.", "As soon as listening ends, the Claude app on this device writes the minutes through your subscription.")
+                  : t("Begitu selesai mendengarkan, Claude langsung menyusun notulen lewat langganan Anda.", "As soon as listening ends, Claude writes the minutes through your subscription.")}
+              </p>
             </div>
             <Switch aria-labelledby="opt-auto" checked={settings.autoMinutes} onCheckedChange={(checked) => saveSettings({ autoMinutes: checked })} />
           </div>
         ) : null}
       </div>
 
-      {engine.state === "offline" || engine.state === "needs-code" ? (
+      {isNative() ? (
+        worker && writesByItself(provider) ? null : (
+          <p className="muted small">
+            {worker
+              ? t("Notulen otomatis belum aktif. Hubungkan aplikasi Claude sekali saja.", "Automatic minutes are off. Connect the Claude app once.")
+              : t("Transkrip langsung belum aktif. Unduh bahasanya sekali, lalu perangkat ini bekerja tanpa komputer.", "The live transcript is off. Download the language once, and this device works without a computer.")}{" "}
+            <Link to="/pengaturan">{t("Buka Pengaturan", "Open Settings")}</Link>
+          </p>
+        )
+      ) : engine.state === "offline" || engine.state === "needs-code" ? (
         <p className="muted small">
           {t("Mesin Notula belum terhubung, jadi transkrip dan notulen otomatis belum aktif.", "The Notula engine is not connected, so automatic transcripts and minutes are off.")} <Link to="/pengaturan">{t("Hubungkan di Pengaturan", "Connect it in Settings")}</Link>
         </p>
@@ -285,8 +301,7 @@ function RecordMode({ meeting, recorder }: { meeting: Meeting; recorder: Recorde
 
 function ImportMode({ meeting }: { meeting: Meeting }) {
   const settings = useSettings();
-  const engine = useEngine();
-  const viaEngine = engine.state === "ready" && engine.whisper;
+  const worker = useSpeechWorker(meeting.language);
   const jobs = useImportJobs(meeting.id);
   const picker = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
@@ -373,9 +388,11 @@ function ImportMode({ meeting }: { meeting: Meeting }) {
         </div>
       </div>
 
-      {viaEngine ? null : (
+      {worker ? null : (
         <p className="muted small">
-          {t("Berkas transkrip langsung bisa diimpor. Untuk mengubah rekaman menjadi teks, mesin Notula harus menyala.", "Transcript files can be imported right away. Turning recordings into text needs the Notula engine.")} <Link to="/pengaturan">{t("Hubungkan di Pengaturan", "Connect it in Settings")}</Link>
+          {isNative()
+            ? t("Berkas transkrip langsung bisa diimpor. Untuk mengubah rekaman menjadi teks, unduh bahasanya sekali.", "Transcript files can be imported right away. To turn recordings into text, download the language once.")
+            : t("Berkas transkrip langsung bisa diimpor. Untuk mengubah rekaman menjadi teks, mesin Notula harus menyala.", "Transcript files can be imported right away. Turning recordings into text needs the Notula engine.")} <Link to="/pengaturan">{isNative() ? t("Buka Pengaturan", "Open Settings") : t("Hubungkan di Pengaturan", "Connect it in Settings")}</Link>
         </p>
       )}
     </div>

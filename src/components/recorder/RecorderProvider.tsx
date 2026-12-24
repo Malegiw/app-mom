@@ -2,14 +2,17 @@ import { createContext, useContext, useRef, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useToast } from "@/components/Toaster";
 import { createMeeting, db } from "@/lib/db";
+import { deviceSpeech, refreshDeviceSpeech } from "@/lib/device";
 import { getEngine } from "@/lib/engine";
 import { t, titleOf } from "@/lib/i18n";
-import { pickProvider, writeMinutes } from "@/lib/minutesJobs";
+import { pickProvider, writeMinutes, writesByItself } from "@/lib/minutesJobs";
 import { getSettings } from "@/lib/settings";
 import { MiniRecorder, useMiniWindow, type MiniWindow } from "./MiniWindow";
 import { isNative } from "@/lib/native";
 import type { AudioSource } from "@/lib/recorder";
 import { speechSupported } from "@/lib/speech";
+import { speechWorker } from "@/lib/transcribe";
+import type { Lang } from "@/lib/types";
 import { useRecorderCore, type FinishedRecording, type LiveMode, type Recorder } from "./useRecorder";
 
 const Context = createContext<{ recorder: Recorder; mini: MiniWindow } | null>(null);
@@ -28,7 +31,7 @@ export function RecorderProvider({ children }: { children: ReactNode }) {
     if (!saved) return;
     const here = path.current === `/rapat/${meetingId}`;
     const settings = getSettings();
-    if (!settings.autoMinutes || pickProvider(getEngine(), settings) !== "engine" || saved.segments.length === 0) {
+    if (!settings.autoMinutes || !writesByItself(pickProvider(getEngine(), settings)) || saved.segments.length === 0) {
       if (!here) notify(t("Rekaman tersimpan", "Recording saved"), titleOf(saved));
       return;
     }
@@ -58,12 +61,11 @@ export function useRecorder() {
 }
 
 /**
- * Who turns speech into text while recording. The engine hears whatever is recorded. The browser's
+ * Who turns speech into text while recording. The engine or this device hears whatever is recorded. The browser's
  * own captions hear the microphone only, and do not exist inside the iPhone and iPad app.
  */
-export function liveModeFor(source: AudioSource): LiveMode {
-  const engine = getEngine();
-  if (engine.state === "ready" && engine.whisper) return "engine";
+export function liveModeFor(source: AudioSource, language: Lang): LiveMode {
+  if (speechWorker(language)) return "engine";
   return speechSupported() && source !== "system" && !isNative() ? "browser" : "off";
 }
 
@@ -79,9 +81,11 @@ export function useRecordNow(): { recordNow: () => void; running: boolean } {
     busy.current = true;
     try {
       const { language, notetaker } = getSettings();
+      // Right after launch the app may not have said yet whether this device can transcribe.
+      if (deviceSpeech(language).state === "unknown") await refreshDeviceSpeech(language);
       const meeting = await createMeeting({ title: "", platform: "offline", language, notetaker });
       navigate(`/rapat/${meeting.id}?tab=transkrip`);
-      await recorder.start(meeting, { source: "mic", live: liveModeFor("mic") });
+      await recorder.start(meeting, { source: "mic", live: liveModeFor("mic", language) });
     } finally {
       busy.current = false;
     }

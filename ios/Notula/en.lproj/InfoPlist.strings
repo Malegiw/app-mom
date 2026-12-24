@@ -2,3 +2,4 @@
 "NSCameraUsageDescription" = "Notula uses the camera to add photos of a whiteboard or the meeting to the minutes.";
 "NSLocalNetworkUsageDescription" = "Notula contacts the engine on your computer to turn sound into text.";
 "NSMicrophoneUsageDescription" = "Notula records the meeting to write the transcript and minutes, also while the screen is locked.";
+"NSSpeechRecognitionUsageDescription" = "Notula turns the sound of the meeting into text on this device itself.";

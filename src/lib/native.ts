@@ -50,7 +50,8 @@ function handler(): NativeHandler | null {
 /** True inside the Notula app for iPhone and iPad. */
 export const isNative = () => handler() !== null;
 
-async function call<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
+/** Sends one command to the app and waits for its answer. */
+export async function callNative<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
   const target = handler();
   if (!target) throw new Error(t("Aplikasi Notula untuk iPhone dan iPad tidak ditemukan.", "The Notula app for iPhone and iPad was not found."));
   try {
@@ -92,11 +93,11 @@ export function parseMeta(raw: string): RecordingMeta | null {
   }
 }
 
-export const nativeStatus = () => call<NativeStatus>("status");
+export const nativeStatus = () => callNative<NativeStatus>("status");
 
 /** The app's own messages (permission, interruptions, no connection) follow the language of the page. */
 export function tellNativeLanguage(lang: Lang): void {
-  if (isNative()) void call("language", { language: lang }).catch(() => undefined);
+  if (isNative()) void callNative("language", { language: lang }).catch(() => undefined);
 }
 
 export interface Leftover {
@@ -105,14 +106,14 @@ export interface Leftover {
   seconds: number;
 }
 
-export const nativeLeftovers = () => call<Leftover[]>("leftovers");
-export const nativeDiscard = (id: string) => call<boolean>("discard", { id });
+export const nativeLeftovers = () => callNative<Leftover[]>("leftovers");
+export const nativeDiscard = (id: string) => callNative<boolean>("discard", { id });
 
 async function readAudio(id: string, bytes: number): Promise<Blob> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   while (offset < bytes) {
-    const part = bytesFromBase64(await call<string>("audio", { id, offset, length: AUDIO_SLICE }));
+    const part = bytesFromBase64(await callNative<string>("audio", { id, offset, length: AUDIO_SLICE }));
     if (part.length === 0) throw new Error(t("Rekaman tidak terbaca sampai selesai.", "The recording could not be read to the end."));
     parts.push(part);
     offset += part.length;
@@ -122,7 +123,7 @@ async function readAudio(id: string, bytes: number): Promise<Blob> {
 
 /** Turns a recording that was never saved into an audio file. */
 export async function recoverRecording(id: string): Promise<Blob> {
-  const { bytes } = await call<{ bytes: number }>("recover", { id });
+  const { bytes } = await callNative<{ bytes: number }>("recover", { id });
   return readAudio(id, bytes);
 }
 
@@ -137,7 +138,7 @@ export interface NativeSessionOptions extends RecordingOptions {
 export async function startNativeRecording(options: NativeSessionOptions): Promise<RecordingSession> {
   const adopting = options.adoptFrom !== undefined;
   const id = options.id;
-  let status = adopting ? await nativeStatus() : await call<NativeStatus>("start", { id, meta: JSON.stringify(options.meta) });
+  let status = adopting ? await nativeStatus() : await callNative<NativeStatus>("start", { id, meta: JSON.stringify(options.meta) });
   if (status.id !== id) throw new Error(t("Rekaman itu sudah tidak berjalan.", "That recording is no longer running."));
 
   let heard = Math.floor((options.adoptFrom ?? 0) * NATIVE_RATE);
@@ -148,7 +149,7 @@ export async function startNativeRecording(options: NativeSessionOptions): Promi
   const readOnce = async (limit: number): Promise<boolean> => {
     const available = limit - heard;
     if (!options.onPcm || available <= 0) return false;
-    const samples = floatsFromPcm(bytesFromBase64(await call<string>("samples", { id, from: heard, count: Math.min(available, READ_SAMPLES) })));
+    const samples = floatsFromPcm(bytesFromBase64(await callNative<string>("samples", { id, from: heard, count: Math.min(available, READ_SAMPLES) })));
     if (samples.length === 0) return false;
     heard += samples.length;
     for (let i = 0; i < samples.length; i += FRAME) options.onPcm(samples.subarray(i, i + FRAME));
@@ -188,11 +189,11 @@ export async function startNativeRecording(options: NativeSessionOptions): Promi
     seconds: () => status.seconds,
     trouble: () => (status.state === "interrupted" ? "interrupted" : status.muted ? "muted" : null),
     backlogSeconds: () => Math.max(0, status.samples - heard) / NATIVE_RATE,
-    pause: () => void call("pause").catch(() => undefined),
-    resume: () => void call("resume").catch(() => undefined),
+    pause: () => void callNative("pause").catch(() => undefined),
+    resume: () => void callNative("resume").catch(() => undefined),
     stop: async () => {
       await close();
-      const result = await call<{ seconds: number; bytes: number }>("stop");
+      const result = await callNative<{ seconds: number; bytes: number }>("stop");
       status = { ...status, state: "idle", level: 0, seconds: result.seconds, samples: Math.round(result.seconds * NATIVE_RATE) };
       return readAudio(id, result.bytes);
     },
@@ -205,7 +206,7 @@ export async function startNativeRecording(options: NativeSessionOptions): Promi
     },
     cancel: () => {
       void close()
-        .then(() => call("stop"))
+        .then(() => callNative("stop"))
         .then(() => nativeDiscard(id))
         .catch(() => undefined);
     },

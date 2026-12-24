@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useSearchParams } from "react-router-dom";
 import { ChevronRight, Download, Upload } from "lucide-react";
@@ -9,9 +9,10 @@ import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
 import { Input } from "@/components/arc/input/input";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
 import { Select } from "@/components/arc/select/select";
-import { Switch } from "@/components/arc/switch/switch";
 import { LANGUAGE_OPTIONS } from "@/components/NewMeetingDialog";
 import { useRecorder } from "@/components/recorder/RecorderProvider";
+import { WorkSection } from "@/components/settings/DeviceSections";
+import { Row, Section, Toggle } from "@/components/settings/parts";
 import { PALETTES, paletteLabel } from "@/lib/appearance";
 import { exportBackup, restoreBackup } from "@/lib/backup";
 import { db, deleteEverything } from "@/lib/db";
@@ -21,6 +22,7 @@ import { formatBytes, todayISO } from "@/lib/format";
 import { DETAIL_LEVELS, detailHint, detailLabel, formatNumber, t } from "@/lib/i18n";
 import { isNative } from "@/lib/native";
 import { saveSettings, useSettings, type ReadingSize, type Settings, type ThemeChoice } from "@/lib/settings";
+import { workModeOf } from "@/lib/transcribe";
 import type { DetailLevel, Lang } from "@/lib/types";
 
 const PUBLISHED_APP = "https://malegiw.github.io/app-mom/";
@@ -41,6 +43,8 @@ const apiModels = () => [
 
 export function SettingsPage() {
   const settings = useSettings();
+  const native = isNative();
+  const mode = workModeOf(settings);
   const [params, setParams] = useSearchParams();
   // An address that arrived in a link is only used after the person says yes: a link from anyone could name any server.
   const [offered, setOffered] = useState<string | null>(null);
@@ -87,7 +91,8 @@ export function SettingsPage() {
       ) : null}
 
       <div className="settings">
-        <EngineSection settings={settings} />
+        {native ? <WorkSection settings={settings} /> : null}
+        {mode === "device" ? null : <EngineSection settings={settings} optional={mode === "auto"} />}
         <AppearanceSection settings={settings} />
 
         <Section id="notulen" title={t("Notulen", "Minutes")}>
@@ -99,14 +104,14 @@ export function SettingsPage() {
               <SegmentedControl label={t("Tingkat rincian", "Level of detail")} options={DETAIL_LEVELS.map((value) => ({ value, label: detailLabel(value) }))} value={settings.detail} onValueChange={(detail) => saveSettings({ detail: detail as DetailLevel })} />
             </Row>
             <Toggle id="auto" title={t("Notulen otomatis", "Automatic minutes")} hint={t("Begitu selesai mendengarkan, Claude langsung menyusun notulen.", "As soon as listening ends, Claude writes the minutes.")} checked={settings.autoMinutes} onChange={(autoMinutes) => saveSettings({ autoMinutes })} />
-            <Toggle id="visual" title={t("Gambar buatan Claude", "Pictures by Claude")} hint={t("Claude menggambar diagram dan infografik untuk notulen.", "Claude draws diagrams and infographics for the minutes.")} checked={settings.makeVisuals} onChange={(makeVisuals) => saveSettings({ makeVisuals })} />
+            <Toggle id="visual" title={t("Gambar buatan Claude", "Pictures by Claude")} hint={native ? t("Claude menggambar diagram dan infografik. Hanya lewat mesin di komputer.", "Claude draws diagrams and infographics. Only through the engine on your computer.") : t("Claude menggambar diagram dan infografik untuk notulen.", "Claude draws diagrams and infographics for the minutes.")} checked={settings.makeVisuals} onChange={(makeVisuals) => saveSettings({ makeVisuals })} />
           </div>
-          <Select label={t("Model Claude di mesin", "Claude model on the engine")} options={engineModels()} value={settings.engineModel || "default"} onValueChange={(engineModel) => saveSettings({ engineModel })} />
+          {mode === "device" ? null : <Select label={t("Model Claude di mesin", "Claude model on the engine")} options={engineModels()} value={settings.engineModel || "default"} onValueChange={(engineModel) => saveSettings({ engineModel })} />}
         </Section>
 
         <Section id="rekaman" title={t("Rekaman", "Recording")}>
           <div className="group">
-            <Toggle id="ulang" title={t("Baca ulang seluruh rekaman", "Read the whole recording again")} hint={t("Setelah selesai, mesin mentranskripsikan rekaman utuh sekali lagi. Hasilnya lebih tepat daripada transkrip langsung.", "When you finish, the engine transcribes the full recording once more. The result is more accurate than the live transcript.")} checked={settings.refineTranscript} onChange={(refineTranscript) => saveSettings({ refineTranscript })} />
+            <Toggle id="ulang" title={t("Baca ulang seluruh rekaman", "Read the whole recording again")} hint={t("Setelah selesai, rekaman utuh ditranskripsikan sekali lagi. Hasilnya lebih tepat daripada transkrip langsung.", "When you finish, the full recording is transcribed once more. The result is more accurate than the live transcript.")} checked={settings.refineTranscript} onChange={(refineTranscript) => saveSettings({ refineTranscript })} />
             <Toggle id="audio" title={t("Ambil audionya saja dari video", "Keep only the audio of videos")} hint={t("Video impor dikecilkan menjadi sekitar 20 MB per jam sebelum dikirim dan disimpan.", "Imported videos shrink to about 20 MB per hour before they are sent and stored.")} checked={settings.importAudioOnly} onChange={(importAudioOnly) => saveSettings({ importAudioOnly })} />
           </div>
         </Section>
@@ -120,9 +125,16 @@ export function SettingsPage() {
 
         <DataSection />
 
-        <Section id="tanpa-mesin" title={t("Tanpa mesin", "Without the engine")}>
+        <Section id="tanpa-mesin" title={native ? t("Cara lain", "Other ways") : t("Tanpa mesin", "Without the engine")}>
+          {native ? null : (
+            <p>
+              {t("Di iPhone dan iPad, aplikasi Notula yang dipasang lewat Xcode bisa mentranskripsikan dan membuat notulen sendiri, tanpa komputer yang menyala. Di browser cara itu tidak tersedia.", "On iPhone and iPad, the Notula app installed with Xcode can transcribe and write minutes on its own, with no computer running. A browser cannot do that.")}
+            </p>
+          )}
           <p>
-            {t("Saat mesin mati, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama. Kunci API tidak diperlukan.", "When the engine is off, the Minutes tab offers copying and pasting through claude.ai with the same subscription. No API key is needed.")}
+            {native
+              ? t("Tab Notulen selalu menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama.", "The Minutes tab always offers copying and pasting through claude.ai with the same subscription.")
+              : t("Saat mesin mati, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama. Kunci API tidak diperlukan.", "When the engine is off, the Minutes tab offers copying and pasting through claude.ai with the same subscription. No API key is needed.")}
           </p>
           <details className="fold">
             <summary>
@@ -138,45 +150,6 @@ export function SettingsPage() {
         </Section>
       </div>
     </main>
-  );
-}
-
-function Section({ id, title, lede, action, children }: { id: string; title: string; lede?: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="settingsSection" aria-labelledby={`s-${id}`}>
-      <div className="sectionHead">
-        <h2 id={`s-${id}`} className="sectionTitle">
-          {title}
-        </h2>
-        {action}
-      </div>
-      {lede ? <p>{lede}</p> : null}
-      {children}
-    </section>
-  );
-}
-
-function Row({ title, hint, children }: { title: string; hint?: ReactNode; children?: ReactNode }) {
-  return (
-    <div className="optionRow">
-      <div className="optionText">
-        <strong>{title}</strong>
-        {hint ? <p>{hint}</p> : null}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Toggle({ id, title, hint, checked, onChange }: { id: string; title: string; hint: string; checked: boolean; onChange: (checked: boolean) => void }) {
-  return (
-    <div className="optionRow keep">
-      <div className="optionText">
-        <strong id={`set-${id}`}>{title}</strong>
-        <p>{hint}</p>
-      </div>
-      <Switch aria-labelledby={`set-${id}`} checked={checked} onCheckedChange={onChange} />
-    </div>
   );
 }
 
@@ -205,7 +178,8 @@ function checksOf(engine: EngineInfo): Check[] {
   ];
 }
 
-function EngineSection({ settings }: { settings: Settings }) {
+/** `optional`: this iPhone or iPad can also work on its own, so a missing engine is no problem. */
+function EngineSection({ settings, optional }: { settings: Settings; optional: boolean }) {
   const engine = useEngine();
   const [checking, setChecking] = useState(false);
   const ready = engine.state === "ready";
@@ -225,15 +199,19 @@ function EngineSection({ settings }: { settings: Settings }) {
     <Section
       id="mesin"
       title={t("Mesin Notula", "Notula engine")}
-      lede={t("Program di komputer Anda yang mengubah suara menjadi teks dan meminta Claude menyusun notulen, memakai langganan Anda.", "A program on your computer that turns speech into text and has Claude write the minutes, using your subscription.")}
+      lede={
+        optional
+          ? t("Pilihan tambahan. Bila komputer Anda menyala, transkrip dan notulen dikerjakan di sana, lengkap dengan gambar buatan Claude.", "An optional extra. While your computer is on, it makes the transcripts and minutes, including Claude's pictures.")
+          : t("Program di komputer Anda yang mengubah suara menjadi teks dan meminta Claude menyusun notulen, memakai langganan Anda.", "A program on your computer that turns speech into text and has Claude write the minutes, using your subscription.")
+      }
       action={
         <Button variant="secondary" size="sm" onClick={() => void recheck()} loading={checking}>
           {t("Periksa lagi", "Check again")}
         </Button>
       }
     >
-      {engine.state === "offline" ? (
-        <Alert tone="warning" title={t("Mesin belum terhubung", "The engine is not connected")}>
+      {engine.state === "offline" && optional && !settings.engineUrl ? null : engine.state === "offline" ? (
+        <Alert tone={optional ? "info" : "warning"} title={t("Mesin belum terhubung", "The engine is not connected")}>
           {onEngineComputer ? (
             <>
               {t("Di folder proyek, jalankan", "In the project folder, run")} <code>npm start</code>, {t("lalu ketuk Periksa lagi.", "then tap Check again.")}

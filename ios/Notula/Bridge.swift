@@ -6,11 +6,13 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static let name = "notula"
 
     private let recorder: BackgroundRecorder
+    private let transcriber: DeviceTranscriber
     private let allowedHost: String
     private let work = DispatchQueue(label: "id.ymd.notula.bridge", qos: .userInitiated)
 
-    init(recorder: BackgroundRecorder, allowedHost: String) {
+    init(recorder: BackgroundRecorder, transcriber: DeviceTranscriber, allowedHost: String) {
         self.recorder = recorder
+        self.transcriber = transcriber
         self.allowedHost = allowedHost
     }
 
@@ -64,6 +66,46 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "audio":
             let offset = body["offset"] as? Int ?? 0, length = body["length"] as? Int ?? 0
             answerLater(replyHandler) { try self.recorder.readAudio(id: id, offset: offset, length: length).base64EncodedString() }
+        case "speech":
+            answerSoon(replyHandler) { await self.transcriber.state(of: body["language"] as? String ?? "id") }
+        case "speechDownload":
+            answerSoon(replyHandler) {
+                await self.transcriber.download(body["language"] as? String ?? "id")
+                return true
+            }
+        case "speechOpen":
+            answerSoon(replyHandler) { try self.transcriber.open(kind: body["kind"] as? String ?? "") }
+        case "speechAppend":
+            answerSoon(replyHandler) {
+                try self.transcriber.append(id, Data(base64Encoded: body["data"] as? String ?? "") ?? Data())
+                return true
+            }
+        case "speechRun":
+            answerSoon(replyHandler) {
+                try self.transcriber.run(id, language: body["language"] as? String ?? "id", names: body["names"] as? [String] ?? [])
+                return true
+            }
+        case "speechStatus":
+            answerSoon(replyHandler) { try self.transcriber.status(id) }
+        case "speechCancel":
+            answerSoon(replyHandler) {
+                self.transcriber.cancel(id)
+                return true
+            }
+        case "claudeAsk":
+            answerSoon(replyHandler) { try await ClaudeExchange.ask(id: id, prompt: body["prompt"] as? String ?? "") }
+        case "claudeStatus":
+            replyHandler(ClaudeExchange.status(), nil)
+        case "claudeClear":
+            ClaudeExchange.clear()
+            replyHandler(true, nil)
+        case "claudeDrop":
+            ClaudeExchange.dropOutcome()
+            replyHandler(true, nil)
+        case "claudeSteps":
+            replyHandler(ClaudeExchange.steps(), nil)
+        case "openShortcuts":
+            answerSoon(replyHandler) { await UIApplication.shared.open(URL(string: "shortcuts://create-shortcut")!) }
         default:
             replyHandler(nil, say("Perintah tidak dikenal.", "Unknown command."))
         }
@@ -71,6 +113,12 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
 
     private func answer(_ reply: @escaping (Any?, String?) -> Void, _ body: () throws -> Any) {
         do { reply(try body(), nil) } catch { reply(nil, error.localizedDescription) }
+    }
+
+    private func answerSoon(_ reply: @escaping (Any?, String?) -> Void, _ body: @escaping @MainActor () async throws -> Any) {
+        Task { @MainActor in
+            do { reply(try await body(), nil) } catch { reply(nil, error.localizedDescription) }
+        }
     }
 
     private func answerLater(_ reply: @escaping (Any?, String?) -> Void, _ body: @escaping () throws -> Any) {

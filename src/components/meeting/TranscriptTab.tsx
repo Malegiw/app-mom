@@ -14,15 +14,16 @@ import { useRecorder } from "@/components/recorder/RecorderProvider";
 import { useToast } from "@/components/Toaster";
 import { holdPage } from "@/lib/activity";
 import { deleteAsset, editMeeting, removeMark, replaceSourceSegments } from "@/lib/db";
-import { engineTranscribe, useEngine } from "@/lib/engine";
 import { downloadBlob } from "@/lib/export";
 import { formatBytes, formatClock, formatDuration } from "@/lib/format";
 import { formatNumber, markLabel, t, uiLang } from "@/lib/i18n";
+import { isNative } from "@/lib/native";
 import { usePlayer, usePlayerValue } from "@/lib/player";
 import { filterSegments } from "@/lib/search";
 import { useSettings } from "@/lib/settings";
 import { transcribeAudio } from "@/lib/stt";
 import { segmentAt } from "@/lib/timeline";
+import { namesIn, transcribe, useSpeechWorker } from "@/lib/transcribe";
 import { fromTimedText, segmentsToText, uniqueSpeakers, wordCount } from "@/lib/transcript";
 import type { Asset, Lang, Mark, Meeting, Segment } from "@/lib/types";
 import { CapturePanel } from "./CapturePanel";
@@ -491,11 +492,10 @@ function RenameSpeakers({ meeting, speakers, onDone }: { meeting: Meeting; speak
 
 function AudioRow({ audio, meeting, playable }: { audio: Asset; meeting: Meeting; playable: boolean }) {
   const settings = useSettings();
-  const engine = useEngine();
+  const worker = useSpeechWorker(meeting.language);
   const player = usePlayer();
   const playing = usePlayerValue((state) => state.trackId === audio.id && state.playing);
   const loaded = usePlayerValue((state) => state.trackId === audio.id);
-  const viaEngine = engine.state === "ready" && engine.whisper;
   const [working, setWorking] = useState(false);
   const [percent, setPercent] = useState(0);
   const [message, setMessage] = useState<{ tone: "danger" | "success"; text: string } | null>(null);
@@ -503,7 +503,7 @@ function AudioRow({ audio, meeting, playable }: { audio: Asset; meeting: Meeting
   const source = audio.sessionId ?? audio.id;
   const own = meeting.segments.filter((segment) => segment.source === source);
 
-  async function transcribe() {
+  async function read() {
     setWorking(true);
     setPercent(0);
     setMessage(null);
@@ -511,9 +511,9 @@ function AudioRow({ audio, meeting, playable }: { audio: Asset; meeting: Meeting
     try {
       let segments: Segment[];
       let durationSec: number;
-      if (viaEngine) {
-        // Whisper on the engine's computer: free and private, without speaker labels.
-        const result = await engineTranscribe(audio.blob, { language: meeting.language, onProgress: (progress) => setPercent(progress.stage === "transcribe" ? progress.percent : 0) });
+      if (worker) {
+        // By the engine or by this device: free and private, without speaker labels.
+        const result = await transcribe(audio.blob, { language: meeting.language, names: namesIn(meeting), onProgress: (progress) => setPercent(progress.stage === "transcribe" ? progress.percent : 0) });
         segments = fromTimedText(result.segments, offset);
         durationSec = result.durationSec;
       } else {
@@ -551,17 +551,17 @@ function AudioRow({ audio, meeting, playable }: { audio: Asset; meeting: Meeting
           </p>
         </div>
         <div className="row">
-          {viaEngine || settings.elevenLabsKey ? (
+          {worker || settings.elevenLabsKey ? (
             own.some((segment) => segment.edited) && !working ? (
-              <ConfirmMorph label={label} prompt={t("Suntingan Anda akan terganti", "Your edits will be replaced")} confirmLabel={t("Lanjut", "Continue")} tone="neutral" onConfirm={() => void transcribe()} />
+              <ConfirmMorph label={label} prompt={t("Suntingan Anda akan terganti", "Your edits will be replaced")} confirmLabel={t("Lanjut", "Continue")} tone="neutral" onConfirm={() => void read()} />
             ) : (
-              <Button variant="secondary" size="sm" onClick={() => void transcribe()} loading={working}>
+              <Button variant="secondary" size="sm" onClick={() => void read()} loading={working}>
                 {working && percent > 0 ? `${percent}%` : label}
               </Button>
             )
           ) : (
             <Link to="/pengaturan" className="small">
-              {t("Hubungkan mesin untuk transkripsi", "Connect the engine to transcribe")}
+              {isNative() ? t("Siapkan transkripsi", "Set up transcription") : t("Hubungkan mesin untuk transkripsi", "Connect the engine to transcribe")}
             </Link>
           )}
           <button type="button" className="iconButton" onClick={() => downloadBlob(audio.blob, audio.name)} aria-label={t(`Unduh ${audio.name}`, `Download ${audio.name}`)}>

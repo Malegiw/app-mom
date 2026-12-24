@@ -6,9 +6,36 @@ Notula adalah aplikasi web yang bisa dipasang (PWA), jadi satu aplikasi yang sam
 
 Buka aplikasinya: <https://malegiw.github.io/app-mom/>
 
-## Mesin Notula: otomatis dengan langganan Claude
+Ada dua cara kerja, keduanya tanpa kunci API:
 
-Langganan Claude (Pro atau Max) tidak bisa dipakai dari situs web, tetapi bisa dipakai lewat Claude Code di komputer pemiliknya. Mesin Notula adalah program kecil yang berjalan di komputer itu dan mengerjakan tiga hal tanpa kunci API:
+| | Tanpa komputer | Mesin di komputer |
+| --- | --- | --- |
+| Perangkat | Aplikasi Notula di iPhone atau iPad (iOS 26 ke atas) | Semua perangkat |
+| Suara menjadi teks | Model suara Apple di perangkat itu | Whisper di komputer |
+| Notulen | Aplikasi Claude di perangkat itu, lewat Pintasan | Claude Code di komputer |
+| Gambar buatan Claude, foto ikut dibaca | Tidak | Ya |
+| Komputer harus menyala | Tidak | Ya |
+
+Di aplikasi iPhone dan iPad, pilih di **Pengaturan > Cara kerja**. Pilihan **Otomatis** memakai komputer bila terjangkau, dan bekerja sendiri bila tidak.
+
+## Tanpa komputer: iPhone dan iPad bekerja sendiri
+
+1. Pasang [aplikasi iPhone dan iPad](#aplikasi-iphone-dan-ipad), lalu buka **Pengaturan > Cara kerja**.
+2. Di baris bahasa rapat, ketuk **Unduh**. Model suara diunduh sekali dari Apple, lalu bekerja tanpa internet.
+3. Pasang aplikasi Claude dari App Store dan masuk dengan akun langganan Anda.
+4. Ketuk **Buka Pintasan** dan buat pintasan bernama **Notula** berisi tiga aksi:
+   1. **Ambil transkrip untuk Claude** (dari Notula)
+   2. **Tanya Claude** (dari Claude), diisi hasil aksi pertama. Matikan pilihan menampilkan jawaban saat dijalankan (Show When Run).
+   3. **Simpan notulen dari Claude** (dari Notula), diisi jawaban dari aksi kedua
+5. Kembali ke Notula dan ketuk **Uji sambungan**.
+
+Setelah itu notulen dibuat begitu rekaman selesai: Pintasan terbuka sebentar, Claude menulis, lalu Notula terbuka lagi. Pada perangkat berbahasa Inggris nama aksinya **Get transcript for Claude**, **Ask Claude**, dan **Save minutes from Claude**.
+
+Kenapa lewat Pintasan: Anthropic [tidak mengizinkan](https://code.claude.com/docs/en/legal-and-compliance) aplikasi lain masuk dengan akun langganan Claude. Aksi [Tanya Claude](https://support.claude.com/en/articles/10263469-use-claude-app-intents-shortcuts-and-widgets-on-ios) adalah jalan resminya, dan Notula tidak pernah melihat akun Anda. Pemakaiannya terhitung di kuota langganan.
+
+## Mesin Notula di komputer
+
+Mesin memakai langganan Claude lewat Claude Code di komputer pemiliknya. Mesin Notula adalah program kecil yang berjalan di komputer itu dan mengerjakan tiga hal tanpa kunci API:
 
 - **Mendengarkan dan menyalin**: suara dari mikrofon, Teams, Zoom, Meet, atau YouTube diubah menjadi teks oleh Whisper di komputer itu sendiri. Suara tidak dikirim ke layanan mana pun.
 - **Menyusun notulen**: begitu selesai mendengarkan, Claude Code menyusun notulen dari transkrip, memakai langganan Claude Anda.
@@ -119,7 +146,7 @@ Perintah lain:
 
 ## Kunci API
 
-Tidak diperlukan. Notulen disusun lewat langganan Claude di mesin Notula, dan suara diubah menjadi teks oleh Whisper di komputer yang sama. Saat mesin mati, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama.
+Tidak diperlukan. Notulen disusun lewat langganan Claude, oleh mesin Notula di komputer atau aplikasi Claude di iPhone dan iPad. Bila keduanya belum terhubung, tab Notulen menawarkan salin dan tempel lewat claude.ai dengan langganan yang sama.
 
 Bagi yang mau, kunci Claude (Anthropic) dan ElevenLabs bisa diisi di **Pengaturan** dan hanya tersimpan di perangkat itu. Pemakaiannya ditagih terpisah dari langganan.
 
@@ -135,13 +162,16 @@ Bagi yang mau, kunci Claude (Anthropic) dan ElevenLabs bisa diisi di **Pengatura
 
 - Rapat, rekaman, dan gambar tersimpan di perangkat (IndexedDB). Tidak ada server Notula dan tidak ada sinkronisasi antar perangkat.
 - Lewat mesin Notula, suara diolah di komputer Anda sendiri. Transkrip dan gambar dikirim ke Anthropic hanya saat notulen dibuat.
-- Tanpa mesin, transkrip langsung memakai layanan suara bawaan browser. Di Chrome dan Edge, suara diproses di server pembuat browser.
+- Di aplikasi iPhone dan iPad tanpa komputer, suara diolah model Apple di perangkat itu sendiri. Transkripnya dikirim ke Anthropic lewat aplikasi Claude saat notulen dibuat.
+- Di browser tanpa mesin, transkrip langsung memakai layanan suara bawaan browser. Di Chrome dan Edge, suara diproses di server pembuat browser.
 - Menghapus data browser atau aplikasi ikut menghapus rapat. Simpan cadangan secara berkala.
 - Minta persetujuan peserta sebelum merekam rapat.
 
 ## Batasan yang perlu diketahui
 
-- Whisper tidak mengenali siapa yang berbicara. Pakai Tandai pembicara, impor transkrip Teams atau Zoom, atau ElevenLabs.
+- Whisper dan model suara Apple tidak mengenali siapa yang berbicara. Pakai Tandai pembicara, impor transkrip Teams atau Zoom, atau ElevenLabs.
+- Model suara Apple lebih sering salah menulis nama daripada Whisper. Isi daftar peserta sebelum merekam, karena nama di sana ikut diperhatikan. Untuk rapat penting, transkripsikan ulang saat komputer terjangkau.
+- Anthropic tidak menyebut batas panjang untuk aksi Tanya Claude. Bila jawaban rapat yang sangat panjang terpotong, Notula mengatakannya; pilih rincian lebih singkat atau pakai salin dan tempel.
 - Merekam suara komputer dan jendela mini hanya ada di Chrome dan Edge di komputer.
 - Kunci API, bila diisi, tersimpan di browser tanpa enkripsi tambahan. Jangan isi kunci di perangkat bersama.
 
@@ -177,7 +207,7 @@ Nilai hex adalah pendekatan sRGB dari tiap warna. Tema warna lain (Laut, Hutan, 
 
 ```
 engine/                Mesin di komputer: Whisper, Claude Code, Wi-Fi, Tailscale
-ios/                   Aplikasi iPhone dan iPad yang merekam di latar belakang
+ios/                   Aplikasi iPhone dan iPad: rekaman latar belakang, transkripsi, aksi Pintasan
 src/
   components/recorder/ Perekam, jendela mini, tanda momen
   components/meeting/  Transkrip, notulen, peserta, gambar, ekspor, pemutar
@@ -189,6 +219,9 @@ src/
     safeguard.ts       Menyimpan potongan rekaman selama merekam
     recovery.ts        Menyelamatkan rekaman yang terputus
     engine.ts          Sambungan ke mesin
+    device.ts          Transkripsi di iPhone dan iPad
+    transcribe.ts      Memilih mesin atau perangkat ini
+    claudeApp.ts       Notulen lewat aplikasi Claude dan Pintasan
     minutesPrompt.ts   Petunjuk untuk Claude dan bentuk jawabannya
     timeline.ts        Garis rapat
     search.ts          Pencarian dan saringan

@@ -4,6 +4,9 @@ import { AudioLines, Mic, NotebookText, Plus, Settings } from "lucide-react";
 import { Button } from "@/components/arc/button/button";
 import { useEngine, type EngineInfo } from "@/lib/engine";
 import { t } from "@/lib/i18n";
+import { isNative } from "@/lib/native";
+import { useSettings } from "@/lib/settings";
+import { useSpeechWorker, type Worker } from "@/lib/transcribe";
 import { Logo } from "./Logo";
 import { NewMeetingDialog } from "./NewMeetingDialog";
 import { useRecordNow } from "./recorder/RecorderProvider";
@@ -11,7 +14,9 @@ import { RecordingDock } from "./recorder/RecordingDock";
 
 const ICON = { size: 20, strokeWidth: 1.75, "aria-hidden": true } as const;
 
-function engineLine(engine: EngineInfo): string {
+function engineLine(engine: EngineInfo, worker: Worker | null): string {
+  if (worker === "device") return t("Bekerja di perangkat ini", "Working on this device");
+  if (isNative() && !worker && engine.state !== "checking") return t("Siapkan transkripsi", "Set up transcription");
   if (engine.state === "ready") return t("Mesin terhubung", "Engine connected");
   if (engine.state === "checking") return t("Mencari mesin", "Looking for the engine");
   if (engine.state === "needs-code") return t("Mesin butuh kode akses", "The engine needs its access code");
@@ -34,6 +39,7 @@ function Brand({ size }: { size?: number }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const [creating, setCreating] = useState(false);
   const engine = useEngine();
+  const worker = useSpeechWorker(useSettings().language);
   const { recordNow, running } = useRecordNow();
   const recordLabel = running ? t("Buka rekaman", "Open recording") : t("Rekam sekarang", "Record now");
 
@@ -62,7 +68,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </NavLink>
         </nav>
         <p className="sidebarFoot">
-          <Link to="/pengaturan">{engineLine(engine)}</Link>
+          <Link to="/pengaturan">{engineLine(engine, worker)}</Link>
           <br />
           {t("Rapat tersimpan di perangkat ini", "Meetings are kept on this device")}
         </p>

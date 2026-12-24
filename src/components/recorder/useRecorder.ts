@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { holdPage } from "@/lib/activity";
 import { addAsset, addMark, appendLiveSegments, appendLiveText, db, replaceSourceSegments } from "@/lib/db";
-import { engineTranscribe } from "@/lib/engine";
 import { nowHHMM, todayISO } from "@/lib/format";
 import { t } from "@/lib/i18n";
 import { LiveChunker, type AudioChunk } from "@/lib/liveAudio";
@@ -11,6 +10,7 @@ import { runningMeeting } from "@/lib/recovery";
 import { guardRecording, type Safeguard } from "@/lib/safeguard";
 import { getSettings } from "@/lib/settings";
 import { LiveTranscriber, speechSupported } from "@/lib/speech";
+import { namesIn, transcribe } from "@/lib/transcribe";
 import { fromTimedText } from "@/lib/transcript";
 import { uid, type Lang, type MarkKind, type Meeting } from "@/lib/types";
 
@@ -53,7 +53,8 @@ export type RecorderStatus = "idle" | "starting" | "recording" | "paused" | "sav
 
 /**
  * How words reach the transcript while recording.
- * "engine": the Notula engine transcribes short pieces with Whisper. Hears everything that is recorded.
+ * "engine": Notula's own transcription in short pieces, by the engine on a computer or by this iPhone
+ * or iPad. Hears everything that is recorded.
  * "browser": the browser's own speech recognition. Hears the microphone only.
  * "off": audio is recorded and transcribed later.
  */
@@ -186,7 +187,8 @@ export function useRecorderCore(onFinished?: (recording: FinishedRecording) => v
     rec.inFlight += 1;
     rec.pending = rec.pending.then(async () => {
       try {
-        const result = await engineTranscribe(chunk.wav, { language: rec.language, prompt: rec.lastText, wav16k: true });
+        const meeting = await db.meetings.get(rec.meetingId);
+        const result = await transcribe(chunk.wav, { language: rec.language, prompt: rec.lastText, wav16k: true, names: meeting ? namesIn(meeting) : [] });
         const items = result.segments.map((segment) => ({ start: rec.base + chunk.startSec + segment.start, text: segment.text }));
         if (items.length > 0) {
           rec.lastText = `${rec.lastText} ${items.map((item) => item.text).join(" ")}`.slice(-300);
@@ -213,8 +215,9 @@ export function useRecorderCore(onFinished?: (recording: FinishedRecording) => v
     if (before?.segments.some((segment) => segment.source === rec.sessionId && segment.edited)) return false;
     if (mounted.current) setRefining(0);
     try {
-      const result = await engineTranscribe(blob, {
+      const result = await transcribe(blob, {
         language: rec.language,
+        names: before ? namesIn(before) : [],
         onProgress: (progress) => {
           if (mounted.current && progress.stage === "transcribe") setRefining(progress.percent);
         },

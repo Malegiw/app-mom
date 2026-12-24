@@ -1,9 +1,9 @@
 import { addAsset, db, replaceSourceSegments } from "./db";
-import { engineTranscribe } from "./engine";
 import { nowHHMM, todayISO } from "./format";
 import { dropGuarded, lostRecordings } from "./safeguard";
 import { extensionForMime } from "./recorder";
 import { isNative, nativeDiscard, nativeLeftovers, nativeStatus, parseMeta, recoverRecording, type RecordingMeta } from "./native";
+import { namesIn, transcribe } from "./transcribe";
 import { fromTimedText } from "./transcript";
 import type { Asset, Meeting } from "./types";
 import { t } from "./i18n";
@@ -142,7 +142,7 @@ export async function completeTranscript(audio: Asset): Promise<Meeting | null> 
   };
   const before = await db.meetings.get(audio.meetingId);
   if (!before || corrected(before)) return done(null);
-  const result = await engineTranscribe(audio.blob, { language: before.language });
+  const result = await transcribe(audio.blob, { language: before.language, names: namesIn(before) });
   const segments = fromTimedText(result.segments, base);
   const now = await db.meetings.get(audio.meetingId);
   if (!now || segments.length === 0 || corrected(now)) return done(null);

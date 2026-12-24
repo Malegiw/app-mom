@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useEngine } from "@/lib/engine";
+import { refreshDeviceSpeech } from "@/lib/device";
 import { t, titleOf } from "@/lib/i18n";
+import { resumeClaudeApp } from "@/lib/minutesJobs";
 import { isNative } from "@/lib/native";
 import { completeTranscript, runningMeeting, saveLeftovers, unreadRecordings, type SavedRecording } from "@/lib/recovery";
+import { useSpeechWorker } from "@/lib/transcribe";
 import type { Asset } from "@/lib/types";
 import { useToast } from "./Toaster";
 
@@ -19,13 +21,21 @@ function nameOf(meetings: { title: string }[]): string {
 export function NativeRecovery() {
   const navigate = useNavigate();
   const notify = useToast();
-  const engine = useEngine();
-  const canRead = engine.state === "ready" && engine.whisper;
+  const readers = [useSpeechWorker("id"), useSpeechWorker("en")];
+  const canRead = readers.some(Boolean);
   const [unread, setUnread] = useState<Asset[]>([]);
 
   useEffect(() => {
     if (checked) return;
     checked = true;
+    void refreshDeviceSpeech("id");
+    void refreshDeviceSpeech("en");
+    // iOS may close Notula while the Claude app writes. Its answer is waiting on the device.
+    void resumeClaudeApp().then((written) => {
+      if (!written) return;
+      navigate(`/rapat/${written}?tab=notulen`);
+      notify(t("Notulen selesai", "Minutes ready"));
+    });
     void (async () => {
       const running = isNative() ? await runningMeeting().catch(() => null) : null;
       if (running) navigate(`/rapat/${running}?tab=transkrip`, { replace: true });
@@ -36,14 +46,14 @@ export function NativeRecovery() {
     })();
   }, [navigate, notify]);
 
-  // The engine may answer later than the page, so the words are filled in once it does.
+  // The engine or this device may be ready later than the page, so the words are filled in once it does.
   useEffect(() => {
     if (!canRead || unread.length === 0) return;
     setUnread([]);
     void (async () => {
       const complete: { title: string }[] = [];
       for (const audio of unread) {
-        // Without an answer from the engine it stays unread, and the next launch tries again.
+        // When it cannot be read yet it stays unread, and the next launch tries again.
         const meeting = await completeTranscript(audio).catch(() => null);
         if (meeting) complete.push(meeting);
       }

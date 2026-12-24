@@ -26,6 +26,10 @@ export interface Settings {
   engineCode: string;
   /** Which Claude model the engine asks Claude Code for. Empty means Claude Code's own default. */
   engineModel: string;
+  /** Inside the app for iPhone and iPad: who turns speech into text and has the minutes written. */
+  workMode: WorkMode;
+  /** The shortcut that connects Notula to the Claude app on this device has passed its test. */
+  claudeShortcut: boolean;
   /** Build the minutes as soon as a recording ends. */
   autoMinutes: boolean;
   /** After a live recording, transcribe the whole file once more for accuracy. */
@@ -36,6 +40,8 @@ export interface Settings {
   makeVisuals: boolean;
 }
 
+/** "auto": the computer when it answers, otherwise this device. */
+export type WorkMode = "auto" | "device" | "engine";
 export type ThemeChoice = "system" | "light" | "dark";
 export type ReadingSize = "normal" | "large" | "xlarge";
 
@@ -54,6 +60,8 @@ const DEFAULTS: Settings = {
   engineUrl: "",
   engineCode: "",
   engineModel: "default",
+  workMode: "auto",
+  claudeShortcut: false,
   autoMinutes: true,
   refineTranscript: true,
   importAudioOnly: true,

@@ -1,0 +1,8 @@
+/* The actions Notula offers to the Shortcuts app. Shown by iOS in the language of the device. */
+"Ambil transkrip untuk Claude" = "Ambil transkrip untuk Claude";
+"Memberikan transkrip rapat yang menunggu notulen, lengkap dengan petunjuk untuk Claude." = "Memberikan transkrip rapat yang menunggu notulen, lengkap dengan petunjuk untuk Claude.";
+"Simpan notulen dari Claude" = "Simpan notulen dari Claude";
+"Membuka Notula dan menyusun notulen dari jawaban Claude." = "Membuka Notula dan menyusun notulen dari jawaban Claude.";
+"Jawaban Claude" = "Jawaban Claude";
+"Simpan ${answer} ke Notula" = "Simpan ${answer} ke Notula";
+"Tidak ada rapat yang menunggu. Mulai dari tombol Buat notulen di Notula." = "Tidak ada rapat yang menunggu. Mulai dari tombol Buat notulen di Notula.";

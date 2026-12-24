@@ -2,9 +2,10 @@ import { useSyncExternalStore } from "react";
 import { holdPage } from "./activity";
 import { extractAudio, isVideoFile } from "./audioExtract";
 import { addAsset, appendSegments, db, replaceSourceSegments } from "./db";
-import { engineTranscribe, getEngine } from "./engine";
+import { isNative } from "./native";
 import { getSettings } from "./settings";
 import { transcribeAudio } from "./stt";
+import { namesIn, speechWorker, transcribe } from "./transcribe";
 import { docxToText, fromTimedText, lastTimestamp, parseTranscript } from "./transcript";
 import { uid, type Asset, type Lang, type Segment } from "./types";
 import { t } from "./i18n";
@@ -157,19 +158,28 @@ async function run(id: string, meetingId: string, file: File, options: ImportOpt
   let segments: Segment[];
   let durationSec: number;
   try {
-    const current = getEngine();
-    if (current.state === "ready" && current.whisper) {
-      patch(id, { step: t("Mengirim ke mesin", "Sending to the engine"), percent: 26 });
-      const result = await engineTranscribe(source, {
+    const worker = speechWorker(options.language);
+    if (worker) {
+      const preparing = worker === "engine" ? t("Menyiapkan audio di mesin", "Preparing the audio on the engine") : t("Menyiapkan audio", "Preparing the audio");
+      patch(id, { step: worker === "engine" ? t("Mengirim ke mesin", "Sending to the engine") : preparing, percent: 26 });
+      const meeting = await db.meetings.get(meetingId);
+      const result = await transcribe(source, {
         language: options.language,
+        names: meeting ? namesIn(meeting) : [],
         signal,
-        onProgress: (progress) => patch(id, progress.stage === "transcribe" ? { step: t("Mengubah suara menjadi teks", "Turning speech into text"), percent: 30 + Math.round(progress.percent * 0.65) } : { step: t("Menyiapkan audio di mesin", "Preparing the audio on the engine"), percent: 28 }),
+        onProgress: (progress) => patch(id, progress.stage === "transcribe" ? { step: t("Mengubah suara menjadi teks", "Turning speech into text"), percent: 30 + Math.round(progress.percent * 0.65) } : { step: preparing, percent: 28 }),
       });
       segments = fromTimedText(result.segments, base);
       durationSec = result.durationSec;
     } else {
       const apiKey = getSettings().elevenLabsKey;
-      if (!apiKey) throw new Error(t("Mesin Notula belum terhubung, jadi suaranya belum bisa diubah menjadi teks.", "The Notula engine is not connected, so the sound cannot be turned into text yet."));
+      if (!apiKey) {
+        throw new Error(
+          isNative()
+            ? t("Bahasa transkripsi belum diunduh di perangkat ini. Unduh di Pengaturan.", "The transcription language is not on this device yet. Download it in Settings.")
+            : t("Mesin Notula belum terhubung, jadi suaranya belum bisa diubah menjadi teks.", "The Notula engine is not connected, so the sound cannot be turned into text yet."),
+        );
+      }
       patch(id, { step: t("Mengubah suara menjadi teks", "Turning speech into text"), percent: 30 });
       const result = await transcribeAudio(source, { apiKey, language: options.language, fileName: sourceName, signal });
       segments = shift(result.segments, base);

@@ -2,3 +2,4 @@
 "NSCameraUsageDescription" = "Notula memakai kamera untuk menambahkan foto papan tulis atau suasana rapat ke notulen.";
 "NSLocalNetworkUsageDescription" = "Notula menghubungi mesin di komputer Anda untuk mengubah suara menjadi teks.";
 "NSMicrophoneUsageDescription" = "Notula merekam suara rapat untuk dijadikan transkrip dan notulen, termasuk saat layar terkunci.";
+"NSSpeechRecognitionUsageDescription" = "Notula mengubah suara rapat menjadi teks di perangkat ini sendiri.";

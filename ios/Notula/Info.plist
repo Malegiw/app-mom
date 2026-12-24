@@ -44,6 +44,8 @@
 	<string>Notula menghubungi mesin di komputer Anda untuk mengubah suara menjadi teks.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Notula merekam suara rapat untuk dijadikan transkrip dan notulen, termasuk saat layar terkunci.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Notula mengubah suara rapat menjadi teks di perangkat ini sendiri.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

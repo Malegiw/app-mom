@@ -15,6 +15,7 @@ import { documentLanguage } from "@/lib/export";
 import { formatDate, todayISO } from "@/lib/format";
 import { DETAIL_LEVELS, detailHint, detailLabel, formatNumber, t, titleOf } from "@/lib/i18n";
 import { pickProvider, type MinutesGenerator } from "@/lib/minutesJobs";
+import { isNative } from "@/lib/native";
 import { saveSettings, useSettings } from "@/lib/settings";
 import type { ActionItem, Asset, DetailLevel, Meeting, Minutes } from "@/lib/types";
 import { drawVisualSummary, hasVisualContent } from "@/lib/visual";
@@ -41,9 +42,11 @@ export function MinutesTab({ meeting, generator, recording, onOpenTab, onEdit }:
   if (generator.working) {
     return (
       <div className="panel working" aria-busy="true">
-        <AgentProgress label={generator.stage === "drawing" ? t("Menyiapkan gambar notulen", "Preparing the pictures") : t("Menyusun notulen dari transkrip", "Writing the minutes from the transcript")} />
+        <AgentProgress label={generator.stage === "app" ? t("Menunggu jawaban aplikasi Claude", "Waiting for the Claude app") : generator.stage === "drawing" ? t("Menyiapkan gambar notulen", "Preparing the pictures") : t("Menyusun notulen dari transkrip", "Writing the minutes from the transcript")} />
         <p className="muted small nums">
-          {generator.stage === "drawing"
+          {generator.stage === "app"
+            ? t("Claude menulis lewat aplikasi Pintasan, lalu Notula terbuka lagi dengan sendirinya. Biarkan pintasannya selesai. Rapat panjang bisa butuh beberapa menit.", "Claude is writing through the Shortcuts app, and Notula opens again by itself afterwards. Let the shortcut finish. A long meeting can take a few minutes.")
+            : generator.stage === "drawing"
             ? t("Gambar buatan Claude sedang diubah menjadi berkas gambar.", "Claude's drawings are being turned into picture files.")
             : generator.progress > 0
               ? t(`${formatNumber(generator.progress)} karakter ditulis`, `${formatNumber(generator.progress)} characters written`)
@@ -99,7 +102,12 @@ export function MinutesTab({ meeting, generator, recording, onOpenTab, onEdit }:
   return (
     <div className="stack">
       {errorAlert}
-      {engine.state === "offline" || engine.state === "needs-code" ? (
+      {provider ? null : isNative() ? (
+        <Alert tone="warning" title={t("Claude belum terhubung di perangkat ini", "Claude is not connected on this device")}>
+          {t("Hubungkan aplikasi Claude sekali di Pengaturan, lalu notulen dibuat dengan langganan Anda tanpa komputer. Sementara itu, salin dan tempel lewat claude.ai tetap bisa.", "Connect the Claude app once in Settings, and the minutes are written with your subscription, without a computer. Until then, copying and pasting through claude.ai works too.")}{" "}
+          <Link to="/pengaturan">{t("Buka Pengaturan", "Open Settings")}</Link>
+        </Alert>
+      ) : engine.state === "offline" || engine.state === "needs-code" ? (
         <Alert tone="warning" title={t("Mesin Notula belum terhubung", "The Notula engine is not connected")}>
           {t("Notulen otomatis lewat langganan Claude perlu mesin di komputer Anda menyala. Sementara itu, salin dan tempel lewat claude.ai tetap bisa.", "Automatic minutes through your Claude subscription need the engine running on your computer. Until then, copying and pasting through claude.ai works too.")}{" "}
           <Link to="/pengaturan">{t("Buka Pengaturan", "Open Settings")}</Link>
