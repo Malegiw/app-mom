@@ -23,10 +23,12 @@ Di aplikasi iPhone dan iPad, pilih di **Pengaturan > Cara kerja**. Pilihan **Oto
 1. Pasang [aplikasi iPhone dan iPad](#aplikasi-iphone-dan-ipad), lalu buka **Pengaturan > Cara kerja**.
 2. Di baris bahasa rapat, ketuk **Unduh**. Model suara diunduh sekali dari Apple, lalu bekerja tanpa internet.
 3. Pasang aplikasi Claude dari App Store dan masuk dengan akun langganan Anda.
-4. Ketuk **Buka Pintasan** dan buat pintasan bernama **Notula** berisi tiga aksi:
+4. Ketuk **Buka Pintasan**. Bila daftar aksi belum tampil, ketuk **Edit** di kanan atas. Ketik **Claude** di kolom cari, lalu tambahkan tiga aksi berurutan:
    1. **Ambil transkrip untuk Claude** (dari Notula)
    2. **Tanya Claude** (dari Claude), diisi hasil aksi pertama. Matikan pilihan menampilkan jawaban saat dijalankan (Show When Run).
-   3. **Simpan notulen dari Claude** (dari Notula), diisi jawaban dari aksi kedua
+   3. **Simpan notulen dari Claude** (dari Notula). Isinya tersambung sendiri ke jawaban Claude. Bila kosong, ketuk lalu pilih jawaban itu.
+
+   Terakhir, ketuk nama pintasan di bagian atas dan ganti menjadi **Notula**. iOS menamai pintasan menurut aksi terakhirnya, jadi nama ini diganti paling akhir.
 5. Kembali ke Notula dan ketuk **Uji sambungan**.
 
 Setelah itu notulen dibuat begitu rekaman selesai: Pintasan terbuka sebentar, Claude menulis, lalu Notula terbuka lagi. Pada perangkat berbahasa Inggris nama aksinya **Get transcript for Claude**, **Ask Claude**, dan **Save minutes from Claude**.

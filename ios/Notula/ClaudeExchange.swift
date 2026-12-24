@@ -137,7 +137,8 @@ struct SaveMinutesIntent: AppIntent {
     static let description = IntentDescription("Membuka Notula dan menyusun notulen dari jawaban Claude.")
     static let openAppWhenRun = true
 
-    @Parameter(title: "Jawaban Claude")
+    /// Fills itself with the result of the step before it, which is Claude's answer.
+    @Parameter(title: "Jawaban Claude", inputConnectionBehavior: .connectToPreviousIntentResult)
     var answer: String
 
     static var parameterSummary: some ParameterSummary {

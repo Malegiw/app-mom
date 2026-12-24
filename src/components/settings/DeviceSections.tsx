@@ -4,6 +4,7 @@ import { Alert } from "@/components/arc/alert/alert";
 import { Badge } from "@/components/arc/badge/badge";
 import { Button } from "@/components/arc/button/button";
 import SegmentedControl from "@/components/arc/segmented-control/segmented-control";
+import { useToast } from "@/components/Toaster";
 import { openShortcuts, SHORTCUT_NAME, stepNames, type StepNames } from "@/lib/claudeApp";
 import { downloadDeviceSpeech, refreshDeviceSpeech, useDeviceSpeech } from "@/lib/device";
 import { t } from "@/lib/i18n";
@@ -43,6 +44,7 @@ function DeviceSetup({ settings }: { settings: Settings }) {
   const [testing, setTesting] = useState(false);
   const [error, setError] = useState("");
   const abort = useRef<AbortController | null>(null);
+  const notify = useToast();
   const connected = settings.claudeShortcut;
 
   useEffect(() => {
@@ -59,6 +61,8 @@ function DeviceSetup({ settings }: { settings: Settings }) {
     setTesting(true);
     try {
       await testClaudeApp(controller.signal);
+      // The steps fold away on success, which can move the row with its badge off the screen.
+      notify(t("Aplikasi Claude terhubung", "The Claude app is connected"), t("Notulen sekarang dibuat dengan langganan Anda.", "Minutes are now made with your subscription."));
     } catch (cause) {
       if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t("Uji sambungan gagal.", "The connection test failed."));
     } finally {
@@ -96,17 +100,18 @@ function DeviceSetup({ settings }: { settings: Settings }) {
         <div className="stack">
           <ol className="steps">
             <li>{t("Pasang aplikasi Claude dari App Store, lalu masuk dengan akun langganan Anda.", "Install the Claude app from the App Store and sign in with your subscription account.")}</li>
+            <li>{t("Ketuk Buka Pintasan. Bila daftar aksi belum tampil, ketuk Edit di kanan atas.", "Tap Open Shortcuts. If the list of actions is not there yet, tap Edit at the top right.")}</li>
             <li>
-              {t("Ketuk Buka Pintasan. Beri nama pintasan baru itu", "Tap Open Shortcuts. Name the new shortcut")} <strong>{SHORTCUT_NAME}</strong>.
-            </li>
-            <li>
-              {t("Tambahkan aksi", "Add the action")} <strong>{names?.get}</strong>.
+              {t("Ketik Claude di kolom cari, lalu tambahkan aksi", "Type Claude in the search field, then add the action")} <strong>{names?.get}</strong>.
             </li>
             <li>
               {t("Tambahkan aksi", "Add the action")} <strong>{names?.ask}</strong>. {t("Isi pesannya dengan hasil aksi pertama, lalu matikan pilihan menampilkan jawaban saat dijalankan (Show When Run).", "Use the result of the first action as its message, then turn off Show When Run.")}
             </li>
             <li>
-              {t("Tambahkan aksi", "Add the action")} <strong>{names?.save}</strong>. {t("Isi dengan jawaban dari aksi kedua.", "Use the answer of the second action as its input.")}
+              {t("Tambahkan aksi", "Add the action")} <strong>{names?.save}</strong>. {t("Isinya tersambung sendiri ke jawaban Claude. Bila kosong, ketuk lalu pilih jawaban itu.", "It connects itself to Claude's answer. If it is empty, tap it and choose that answer.")}
+            </li>
+            <li>
+              {t("Terakhir, ketuk nama pintasan di bagian atas dan ganti menjadi", "Last, tap the shortcut's name at the top and change it to")} <strong>{SHORTCUT_NAME}</strong>.
             </li>
             <li>{t("Kembali ke sini dan ketuk Uji sambungan. Bila iOS meminta izin, pilih Selalu Izinkan.", "Come back here and tap Test the connection. If iOS asks for permission, choose Always Allow.")}</li>
           </ol>
