@@ -1,6 +1,7 @@
 import { formatClock } from "./format";
 import { uid, type Segment } from "./types";
 import { t } from "./i18n";
+import { looksLikeYouTube, parseVideoTranscript, type VideoTranscript } from "./youtube";
 
 const TIME = String.raw`(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?`;
 const CUE_LINE = new RegExp(String.raw`^\s*${TIME}\s*-->\s*${TIME}`);
@@ -85,7 +86,7 @@ export function parseCues(input: string, nameOnOwnLine = false): Segment[] {
   return segments;
 }
 
-/** Plain text: one utterance per line or paragraph, with optional "[time] Name: " prefixes. */
+/** Plain text: one utterance per line or paragraph, with optional "[time] Name: " prefixes. A time alone on a line belongs to the line after it. */
 export function parsePlain(input: string): Segment[] {
   const blocks = input
     .replace(/\r\n?/g, "\n")
@@ -93,27 +94,42 @@ export function parsePlain(input: string): Segment[] {
     .map((line) => line.trim())
     .filter(Boolean);
   const segments: Segment[] = [];
+  let waiting: number | null = null;
   for (const block of blocks) {
     let rest = block;
-    let start: number | null = null;
+    let start: number | null = waiting;
+    waiting = null;
     const time = LEADING_TIME.exec(rest);
     if (time && time[0].trim().length > 0) {
       start = toSeconds(time[1], time[2], time[3], time[4]);
       rest = rest.slice(time[0].length);
     }
     const { speaker, text } = splitSpeaker(rest);
-    if (!text) continue;
+    if (!text) {
+      waiting = start;
+      continue;
+    }
     segments.push({ id: uid(), start, speaker, text });
   }
   return segments;
 }
 
+const looksLikeCues = (text: string) => /^\s*WEBVTT/.test(text) || CUE_LINE.test(text) || /\n\s*\d[\d:.,]*\s*-->\s*\d/.test(text);
+
 /** Picks the right parser from the content itself, so a renamed or extension-less file still works. */
 export function parseTranscript(input: string, options: { nameOnOwnLine?: boolean } = {}): Segment[] {
   const text = input.replace(/^﻿/, "");
-  const looksLikeCues = /^\s*WEBVTT/.test(text) || CUE_LINE.test(text) || /\n\s*\d[\d:.,]*\s*-->\s*\d/.test(text);
   // Captions come as short fragments and read better joined; lines someone typed or pasted stay as written.
-  return looksLikeCues ? mergeSegments(parseCues(text, options.nameOnOwnLine)) : parsePlain(text);
+  if (looksLikeCues(text)) return mergeSegments(parseCues(text, options.nameOnOwnLine));
+  return looksLikeYouTube(text) ? parseVideoTranscript(text).segments : parsePlain(text);
+}
+
+/** What was pasted for a video: the text of its transcript panel, or a caption file. */
+export function parseVideoPaste(input: string): VideoTranscript {
+  const text = input.replace(/^﻿/, "");
+  if (!looksLikeCues(text)) return parseVideoTranscript(text);
+  const segments = mergeSegments(parseCues(text), SPOKEN_PARAGRAPH);
+  return { segments, until: lastTimestamp(segments) };
 }
 
 /**

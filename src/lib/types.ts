@@ -23,6 +23,16 @@ export interface Segment {
   edited?: boolean;
 }
 
+/** A YouTube video the transcript was copied from. Only its link is kept, never the video. */
+export interface MeetingVideo {
+  /** The eleven characters of the link that name the video. */
+  id: string;
+  /** Links the video to the transcript segments read from it, the same way a recording does. */
+  source: string;
+  /** Where the video starts on the meeting's clock, in seconds. */
+  offsetSec: number;
+}
+
 export type MarkKind = "important" | "decision" | "action" | "question";
 
 /** A moment the person flagged while recording. */
@@ -95,6 +105,7 @@ export interface Meeting {
   attendees: Attendee[];
   segments: Segment[];
   marks?: Mark[];
+  videos?: MeetingVideo[];
   minutes: Minutes | null;
   /** The version the current minutes replaced, so a rewrite can be taken back. */
   previousMinutes?: Minutes;

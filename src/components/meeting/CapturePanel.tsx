@@ -25,21 +25,23 @@ import { getSettings, saveSettings, useSettings } from "@/lib/settings";
 import { useSpeechWorker } from "@/lib/transcribe";
 import { parseTranscript } from "@/lib/transcript";
 import type { Meeting } from "@/lib/types";
+import { YouTubePanel } from "./YouTubePanel";
 
-type Mode = "record" | "import" | "paste";
+type Mode = "record" | "import" | "youtube" | "paste";
 
 const ICON = { size: 18, strokeWidth: 1.75, "aria-hidden": true } as const;
 const IMPORT_ACCEPT = ".vtt,.srt,.txt,.docx,audio/*,video/*,.mp3,.m4a,.wav,.mp4,.mov,.mkv,.webm,.ogg";
 
-/** Three ways to get words into the transcript: listen now, import a file, or paste text. */
+/** Four ways to get words into the transcript: listen now, import a file, copy from YouTube, or paste text. */
 export function CapturePanel({ meeting }: { meeting: Meeting }) {
   const { recorder } = useRecorder();
-  const [mode, setMode] = useState<Mode>("record");
+  const [mode, setMode] = useState<Mode>(meeting.videos?.length ? "youtube" : "record");
   const here = recorder.meetingId === meeting.id;
   const modes = [
     { value: "record", label: t("Dengarkan", "Listen") },
-    { value: "import", label: t("Impor berkas", "Import file") },
-    { value: "paste", label: t("Tempel teks", "Paste text") },
+    { value: "import", label: t("Impor", "Import") },
+    { value: "youtube", label: "YouTube" },
+    { value: "paste", label: t("Tempel", "Paste") },
   ];
 
   return (
@@ -52,6 +54,8 @@ export function CapturePanel({ meeting }: { meeting: Meeting }) {
         <RecordMode meeting={meeting} recorder={recorder} />
       ) : mode === "import" ? (
         <ImportMode meeting={meeting} />
+      ) : mode === "youtube" ? (
+        <YouTubePanel meeting={meeting} />
       ) : (
         <PasteMode meeting={meeting} />
       )}

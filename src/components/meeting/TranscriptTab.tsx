@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { Check, Download, Pause, Pencil, Play, Plus, Trash2, UserPen, X } from "lucide-react";
+import { Check, Download, ExternalLink, Pause, Pencil, Play, Plus, Trash2, UserPen, X } from "lucide-react";
 import { Alert } from "@/components/arc/alert/alert";
 import { Button } from "@/components/arc/button/button";
 import { ConfirmMorph } from "@/components/arc/confirm-morph/confirm-morph";
@@ -20,12 +20,14 @@ import { formatNumber, markLabel, t, uiLang } from "@/lib/i18n";
 import { isNative } from "@/lib/native";
 import { usePlayer, usePlayerValue } from "@/lib/player";
 import { filterSegments } from "@/lib/search";
+import { videoHasWords } from "@/lib/importJobs";
 import { useSettings } from "@/lib/settings";
 import { transcribeAudio } from "@/lib/stt";
 import { segmentAt } from "@/lib/timeline";
 import { namesIn, transcribe, useSpeechWorker } from "@/lib/transcribe";
 import { fromTimedText, segmentsToText, uniqueSpeakers, wordCount } from "@/lib/transcript";
-import type { Asset, Lang, Mark, Meeting, Segment } from "@/lib/types";
+import type { Asset, Lang, Mark, Meeting, MeetingVideo, Segment } from "@/lib/types";
+import { watchUrl, youtubeLabel, youtubeUrl } from "@/lib/youtube";
 import { CapturePanel } from "./CapturePanel";
 
 /** A moment to show in the transcript. A new key asks again for the same moment. */
@@ -51,6 +53,8 @@ export function TranscriptTab({ meeting, audios, jump, onListen }: TranscriptTab
   const hasText = meeting.segments.length > 0;
   const recordingHere = recorder.meetingId === meeting.id;
   const showCapture = !hasText || adding || recordingHere;
+  // Before its words arrive, a video is shown by the panel that asks for them.
+  const videos = (meeting.videos ?? []).filter((video) => videoHasWords(meeting, video));
 
   return (
     <div className="stack loose">
@@ -61,7 +65,7 @@ export function TranscriptTab({ meeting, audios, jump, onListen }: TranscriptTab
               <h2 id="tambah-transkrip" className="sectionTitle">
                 {recordingHere ? t("Merekam rapat", "Recording the meeting") : hasText ? t("Tambah transkrip", "Add to the transcript") : t("Mulai dari transkrip", "Start with a transcript")}
               </h2>
-              {hasText || recordingHere ? null : <p className="muted small">{t("Rekam rapat sekarang, impor transkrip dari Teams atau Zoom, atau tempel catatan.", "Record the meeting now, import a transcript from Teams or Zoom, or paste your notes.")}</p>}
+              {hasText || recordingHere ? null : <p className="muted small">{t("Rekam rapat sekarang, impor dari Teams atau Zoom, ambil dari video YouTube, atau tempel catatan.", "Record the meeting now, import from Teams or Zoom, take it from a YouTube video, or paste your notes.")}</p>}
             </div>
             {hasText && !recordingHere ? (
               <Button variant="ghost" size="sm" onClick={() => setAdding(false)}>
@@ -87,6 +91,47 @@ export function TranscriptTab({ meeting, audios, jump, onListen }: TranscriptTab
           </div>
         </section>
       ) : null}
+
+      {videos.length > 0 ? (
+        <section className="stack tight" aria-labelledby="video">
+          <h2 id="video" className="sectionTitle">
+            {t("Video YouTube", "YouTube videos")}
+          </h2>
+          <div className="group">
+            {videos.map((video) => (
+              <VideoRow key={video.source} video={video} meeting={meeting} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function VideoRow({ video, meeting }: { video: MeetingVideo; meeting: Meeting }) {
+  const times = meeting.segments.flatMap((segment) => (segment.source === video.source && segment.start !== null ? [segment.start - video.offsetSec] : []));
+  return (
+    <div className="audioRow">
+      <div style={{ flex: "1 1 180px", minWidth: 0 }}>
+        <strong style={{ overflowWrap: "anywhere" }}>{youtubeLabel(video.id)}</strong>
+        <p className="muted small">{times.length > 0 ? t("Ketuk waktu di transkrip untuk menonton bagian itu.", "Tap a time in the transcript to watch that part.") : t("Transkripnya tidak membawa waktu.", "Its transcript carries no times.")}</p>
+      </div>
+      <div className="row">
+        <Button variant="secondary" size="sm" onClick={() => window.open(youtubeUrl(video.id), "_blank", "noopener")}>
+          <ExternalLink {...ICON} />
+          {t("Buka video", "Open video")}
+        </Button>
+        <ConfirmMorph
+          label={t("Lepas tautan", "Remove link")}
+          prompt={t("Lepas tautan video ini?", "Remove this video link?")}
+          confirmLabel={t("Lepas", "Remove")}
+          onConfirm={() =>
+            editMeeting(meeting.id, (current) => {
+              current.videos = (current.videos ?? []).filter((item) => item.source !== video.source);
+            })
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -249,6 +294,7 @@ function TranscriptText({ meeting, jump, playable, onListen, onAdd }: { meeting:
               query={query}
               lang={lang}
               onListen={playable ? onListen : null}
+              watch={watchUrl(segment, meeting.videos)}
               onAssign={assigning ? assign : null}
               onSave={save}
               onRemove={remove}
@@ -335,6 +381,8 @@ interface SegmentRowProps {
   /** Not read, only compared: a new interface language redraws the row. */
   lang: Lang;
   onListen: ((at: number) => boolean) | null;
+  /** The same moment in the video this passage was copied from. */
+  watch: string | null;
   onAssign: ((id: string, current: string) => void) | null;
   onSave: (id: string, patch: Pick<Segment, "speaker" | "text">) => Promise<void>;
   onRemove: (id: string) => Promise<void>;
@@ -351,16 +399,21 @@ const sameRow = (a: SegmentRowProps, b: SegmentRowProps) =>
   a.query === b.query &&
   a.lang === b.lang &&
   a.onListen === b.onListen &&
+  a.watch === b.watch &&
   a.onAssign === b.onAssign &&
   a.onSave === b.onSave &&
   a.marks.length === b.marks.length &&
   a.marks.every((mark, index) => mark.id === b.marks[index].id);
 
-const SegmentRow = memo(function SegmentRow({ segment, marks, active, query, onListen, onAssign, onSave, onRemove, onUnmark }: SegmentRowProps) {
+const SegmentRow = memo(function SegmentRow({ segment, marks, active, query, onListen, watch, onAssign, onSave, onRemove, onUnmark }: SegmentRowProps) {
   const [draft, setDraft] = useState<{ speaker: string; text: string } | null>(null);
   const { start } = segment;
   const time =
-    start === null ? null : onListen ? (
+    start === null ? null : watch ? (
+      <a className="segTime" href={watch} target="_blank" rel="noreferrer" aria-label={t(`Tonton dari ${formatClock(start)}`, `Watch from ${formatClock(start)}`)}>
+        {formatClock(start)}
+      </a>
+    ) : onListen ? (
       <button type="button" className="segTime" onClick={() => onListen(start)} aria-label={t(`Dengarkan dari ${formatClock(start)}`, `Listen from ${formatClock(start)}`)}>
         {formatClock(start)}
       </button>

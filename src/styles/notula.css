@@ -1254,11 +1254,13 @@ body:has(.dock) .toastHost {
   font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
 }
-button.segTime {
+button.segTime,
+a.segTime {
   color: var(--accent);
   cursor: pointer;
 }
-button.segTime:hover {
+button.segTime:hover,
+a.segTime:hover {
   background: var(--accent-subtle);
 }
 .segBody {

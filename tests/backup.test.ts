@@ -5,7 +5,7 @@ import type { Asset } from "../src/lib/types";
 
 describe("backups", () => {
   it("bring back every meeting, recording, and picture unchanged", async () => {
-    const meeting = buildSampleMeeting(new Date(2026, 11, 24));
+    const meeting = { ...buildSampleMeeting(new Date(2026, 11, 24)), videos: [{ id: "abcDEF12_-3", source: "v", offsetSec: 60 }] };
     const bytes = new Uint8Array([1, 2, 3, 250]);
     const audio: Asset = { id: "a", meetingId: meeting.id, kind: "audio", name: "Rekaman.m4a", mime: "audio/mp4", blob: new Blob([bytes], { type: "audio/mp4" }), caption: "", width: 0, height: 0, createdAt: 5, sessionId: "s", offsetSec: 12 };
     const { manifest, blobOf } = await readBackup(await packBackup([meeting], [audio]));

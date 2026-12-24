@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from "react";
 import { holdPage } from "./activity";
 import { extractAudio, isVideoFile } from "./audioExtract";
-import { addAsset, appendSegments, db, replaceSourceSegments } from "./db";
+import { addAsset, appendSegments, db, editMeeting, replaceSourceSegments } from "./db";
 import { isNative } from "./native";
 import { getSettings } from "./settings";
 import { transcribeAudio } from "./stt";
 import { namesIn, speechWorker, transcribe } from "./transcribe";
 import { docxToText, fromTimedText, lastTimestamp, parseTranscript } from "./transcript";
-import { uid, type Asset, type Lang, type Segment } from "./types";
+import { uid, type Asset, type Lang, type Meeting, type MeetingVideo, type Segment } from "./types";
 import { t } from "./i18n";
+import { mergeVideoSegments, type VideoTranscript } from "./youtube";
 
 /**
  * Imports live here, outside any screen, so changing tabs or opening another page never stops one.
@@ -109,6 +110,35 @@ const shift = (segments: Segment[], by: number): Segment[] => (by === 0 ? segmen
 export async function addTranscript(meetingId: string, segments: Segment[]): Promise<void> {
   const shifted = shift(segments, await startOf(meetingId));
   await appendSegments(meetingId, shifted, lastTimestamp(shifted));
+}
+
+/** True once words from this video are in the transcript. */
+export const videoHasWords = (meeting: Pick<Meeting, "segments">, video: MeetingVideo) => meeting.segments.some((segment) => segment.source === video.source);
+
+/**
+ * Remembers which video the person is about to copy from. iOS may close Notula while they are in
+ * Safari, so the link has to be in the meeting before they leave. A link that never brought any words
+ * makes way for the new one.
+ */
+export async function rememberVideo(meetingId: string, videoId: string): Promise<void> {
+  await editMeeting(meetingId, (meeting) => {
+    const videos = (meeting.videos ?? []).filter((video) => video.id === videoId || videoHasWords(meeting, video));
+    if (!videos.some((video) => video.id === videoId)) videos.push({ id: videoId, source: uid(), offsetSec: 0 });
+    meeting.videos = videos;
+  });
+}
+
+/** Adds the copied transcript of a video to the meeting, in one paste or in several parts. */
+export async function addVideoTranscript(meetingId: string, videoId: string, { segments, until }: VideoTranscript): Promise<void> {
+  await rememberVideo(meetingId, videoId);
+  const start = await startOf(meetingId);
+  await editMeeting(meetingId, (meeting) => {
+    const video = meeting.videos?.find((item) => item.id === videoId);
+    if (!video) return;
+    if (!videoHasWords(meeting, video)) video.offsetSec = start;
+    meeting.segments = mergeVideoSegments(meeting.segments, shift(segments, video.offsetSec), video.source);
+    meeting.durationSec = Math.max(meeting.durationSec, Math.round(video.offsetSec + until));
+  });
 }
 
 async function run(id: string, meetingId: string, file: File, options: ImportOptions, signal: AbortSignal): Promise<void> {

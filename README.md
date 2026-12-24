@@ -101,6 +101,7 @@ Lewat Tailscale, pemilik akun yang sama tidak perlu kode akses. Perangkat lain d
 **Lainnya**
 
 - Impor transkrip Teams, Zoom, atau Meet (`.vtt`, `.docx`, `.srt`, `.txt`) dan rekaman audio atau video. Video dikecilkan menjadi audio lebih dulu.
+- Tautan **YouTube**: Notula membuka videonya, Anda menyalin transkripnya dari halaman itu, lalu menempelkannya. Waktunya ikut dan bisa diketuk untuk membuka video di detik itu. Notula tidak mengunduh videonya, jadi video tanpa transkrip belum bisa dipakai.
 - Bahasa Indonesia dan Inggris, mode terang dan gelap, enam tema warna, dan tiga ukuran teks bacaan.
 - Cadangan satu berkas berisi semua rapat, rekaman, dan gambar.
 
